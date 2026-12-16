@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Test core
+        run: swift test
+      - name: Reference implementation self-test
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 tools/veil_ref.py selftest
+      - name: Build app bundle
+        run: scripts/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Veil.app
+          path: build/Veil.app
