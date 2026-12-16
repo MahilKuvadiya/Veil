@@ -66,7 +66,9 @@ struct MessageScanner {
 
         var run: [AX.NodeInfo] = []
         for info in infos {
-            if info.role == kAXStaticTextRole {
+            if info.role == kAXStaticTextRole || Self.isLineBreak(info) {
+                // A multi-line message may come as text pieces with line-break
+                // elements between them: keep them in one run.
                 run.append(info)
             } else {
                 collect(run, clip: clip, ancestors: path, into: &results)
@@ -80,6 +82,15 @@ struct MessageScanner {
             if let f = info.frame, f.width > 0, f.height > 0, !f.intersects(clip) { continue }
             visit(info, depth: depth + 1, clip: clip, ancestors: path, budget: &budget, results: &results)
         }
+    }
+
+    /// A `<br>` as Chromium exposes it: an empty leaf, or one whose value is a
+    /// newline. Joining across one is harmless, since tokens are matched
+    /// exactly and whitespace inside them is ignored.
+    private static func isLineBreak(_ info: AX.NodeInfo) -> Bool {
+        guard info.children.isEmpty else { return false }
+        if let text = info.text, !text.isEmpty { return text.allSatisfy(\.isNewline) }
+        return info.role == kAXGroupRole || info.role == "AXLineBreak"
     }
 
     private func collect(_ run: [AX.NodeInfo], clip: CGRect, ancestors: [AXUIElement],

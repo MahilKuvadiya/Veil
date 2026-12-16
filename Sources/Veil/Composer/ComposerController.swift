@@ -116,7 +116,7 @@ final class ComposerController: NSObject, NSWindowDelegate {
         }
         let ciphertext: String
         do {
-            ciphertext = try Envelope.seal(text, with: key)
+            ciphertext = try Envelope.sealForPosting(text, with: key)
         } catch VeilError.plaintextTooLong(let max) {
             model.error = "Too long: the limit is \(max) bytes. Split it into several messages."
             return

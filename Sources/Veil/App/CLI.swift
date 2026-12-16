@@ -84,7 +84,7 @@ enum CLI {
         case "uninstall": return try uninstall(rest)
         case "version", "--version":
             print(version)
-            if let latest = latestVersion(), latest != version { print("Version \(latest) is available: veil update") }
+            if let latest = latestVersion(), isNewer(latest, than: version) { print("Version \(latest) is available: veil update") }
             return 0
         default: print(help); return 0
         }
@@ -500,8 +500,8 @@ enum CLI {
     // MARK: - Lifecycle
 
     private static func update() -> Int32 {
-        if let latest = latestVersion(), latest == version {
-            print("Veil \(version) is the latest version.")
+        if let latest = latestVersion(), !isNewer(latest, than: version) {
+            print("Veil \(version) is up to date (latest release: \(latest)).")
             return 0
         }
         print("Updating Veil…")
@@ -557,6 +557,17 @@ enum CLI {
               let data = try? Data(contentsOf: url) else { return nil }
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
+    }
+
+    /// Compares dotted versions numerically ("0.10.0" is newer than "0.9.1").
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }
+        let y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(x.count, y.count) {
+            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+            if l != r { return l > r }
+        }
+        return false
     }
 
     private static var version: String {

@@ -27,6 +27,36 @@ public enum Envelope {
         try seal(text, with: key, nonce: AES.GCM.Nonce())
     }
 
+    /// Seals `text` and spreads the token over at least as many lines as the
+    /// text has, so it takes enough height in Slack for the decrypted card to
+    /// show every line. Readers ignore the line breaks inside the payload.
+    public static func sealForPosting(_ text: String, with key: ChannelKey) throws -> String {
+        let token = try seal(text, with: key)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        return spread(token, overLines: lines)
+    }
+
+    /// Inserts line breaks into the token's payload so it spans `lines` lines.
+    static func spread(_ token: String, overLines lines: Int) -> String {
+        guard lines > 1,
+              let payloadStart = token.range(of: "|", options: .backwards)?.upperBound,
+              let payloadEnd = token.range(of: suffix, options: .backwards)?.lowerBound,
+              payloadStart < payloadEnd
+        else { return token }
+        let head = token[..<payloadStart]
+        let payload = Array(token[payloadStart..<payloadEnd])
+        let count = min(lines, payload.count)
+        var chunks: [String] = []
+        var index = 0
+        for i in 0..<count {
+            // Equal-sized chunks; the first ones take the remainder.
+            let size = payload.count / count + (i < payload.count % count ? 1 : 0)
+            chunks.append(String(payload[index..<(index + size)]))
+            index += size
+        }
+        return head + chunks.joined(separator: "\n") + suffix
+    }
+
     /// Internal so tests can pin the nonce and compare against reference vectors.
     static func seal(_ text: String, with key: ChannelKey, nonce: AES.GCM.Nonce) throws -> String {
         let body = Data(text.utf8)

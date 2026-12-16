@@ -156,8 +156,10 @@ ok "Running in the background (no window, no menu bar icon)"
 
 # ---------------------------------------------------------------- Accessibility permission
 accessibility_on() { [[ "$(defaults read app.veil.mac status.accessibilityGranted 2>/dev/null)" == "1" ]]; }
-for _ in $(seq 1 20); do
-  defaults read app.veil.mac status.accessibilityGranted >/dev/null 2>&1 && break
+# The app reports its permission within a second or two of starting; give it
+# up to 8 s before asking, so an update doesn't ask for access that's already on.
+for _ in $(seq 1 40); do
+  accessibility_on && break
   sleep 0.2
 done
 if ! accessibility_on; then

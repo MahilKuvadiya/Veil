@@ -67,6 +67,19 @@ final class EnvelopeTests: XCTestCase {
         XCTAssertEqual(String(text[found[0].range]), a)
     }
 
+    func testMultiLineTextGetsAMultiLineToken() throws {
+        let key = ChannelKey.generate()
+        let text = "line one\nline two\n\nline four\nfive"
+        let token = try Envelope.sealForPosting(text, with: key)
+        XCTAssertEqual(token.split(separator: "\n", omittingEmptySubsequences: false).count, 5)
+        XCTAssertTrue(token.hasPrefix(Envelope.prefix + key.keyID + "|"))
+        let found = Envelope.findTokens(in: token)
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(try Envelope.open(found[0], with: key), text)
+        // A one-line message stays one line.
+        XCTAssertFalse(try Envelope.sealForPosting("hello", with: key).contains("\n"))
+    }
+
     func testStrayPrefixDoesNotSwallowNextToken() throws {
         let key = ChannelKey.generate()
         let good = try Envelope.seal("still found", with: key)
