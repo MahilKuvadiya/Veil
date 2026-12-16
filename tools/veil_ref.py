@@ -48,14 +48,14 @@ def b64url(b: bytes) -> str:
 def unb64url(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
-def invite(key: bytes, workspace: str, channel: str) -> str:
-    return "veil1." + b64url(key) + "." + b64url(f"{workspace}\n{channel}".encode())
+def invite(key: bytes, name: str) -> str:
+    return "veil1." + b64url(key) + "." + b64url(name.encode())
 
 def parse_invite(code: str):
+    """Returns (key, name). Older codes carried "workspace\nchannel"; the channel is the name."""
     tag, k, label = code.strip().split(".")
     assert tag == "veil1"
-    ws, ch = unb64url(label).decode().split("\n", 1)
-    return unb64url(k), ws, ch
+    return unb64url(k), unb64url(label).decode().split("\n")[-1]
 
 def vectors():
     key = bytes(range(32))
@@ -65,7 +65,7 @@ def vectors():
         "key_hex": key.hex(),
         "key_id": key_id(key),
         "nonce_hex": nonce.hex(),
-        "invite": invite(key, "Acme", "finance-core"),
+        "invite": invite(key, "finance-team"),
         "cases": [{"plaintext": c, "token": seal(c, key, nonce)} for c in cases],
     }
 
@@ -79,8 +79,7 @@ def selftest():
             open_token(broken, key); raise SystemExit("tamper not detected")
         except Exception:
             pass
-    k, ws, ch = parse_invite(invite(key, "Acme", "finance-core"))
-    assert (k, ws, ch) == (key, "Acme", "finance-core")
+    assert parse_invite(invite(key, "finance-team")) == (key, "finance-team")
     print("selftest ok")
 
 if __name__ == "__main__":

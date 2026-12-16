@@ -3,67 +3,64 @@
 The installer puts the `veil` command on your PATH. It's a small script that runs the command built into `Veil.app`, so the command and the background app share the same settings and Keychain.
 
 - Exit codes: `0` success, `1` failure, `2` wrong usage or an invalid value.
-- `list`, `status`, `config` and `doctor` never read channel keys, so they never cause a Keychain prompt.
+- `list`, `status`, `config` and `doctor` never read keys, so they never cause a Keychain prompt.
 
-## Channels
+## Keys
 
-### `veil join [<invite code> | -]`
+A key has a name you choose and an 8-character key ID. Keys aren't tied to Slack channels: a message written with a key can be posted anywhere in Slack, and everyone holding the key reads it there.
 
-Adds a protected channel from an invite code.
+### `veil create <name>`
 
-- `veil join veil1.XXXX`: the one-line form that `veil create` prints. The code is then saved in your shell history.
-- `veil join` on its own asks for the code at a hidden prompt, which keeps it out of the history.
-- `veil join -` reads the code from standard input.
-
-```bash
-veil join
-```
-
-```console
-Paste the invite code (hidden) and press Return:
-✓ Joined #finance-core · Acme. Its encrypted messages now show as text in Slack.
-```
-
-The invite code includes the channel and workspace names, so there's nothing else to enter. Joining a channel you already have replaces its key.
-
-### `veil create <channel> [--workspace <name>]`
-
-Makes a new random 256-bit key for a channel and prints what to send teammates:
+Makes a new random 256-bit key and prints what to send teammates:
 
 ```text
-New to Veil (installs and joins):
+New to Veil (installs and adds the key):
   curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
 
 Already has Veil:
   veil join veil1.XXXX
 ```
 
-Notes:
-
-- The names must match Slack's window title, e.g. `finance-core (Channel) - Acme - Slack` means channel `finance-core`, workspace `Acme`.
-- Without `--workspace`, the channel matches in any workspace.
-- If the channel is already protected, it gets the new key. Everyone else then needs the new invite code.
+Names may use letters, digits, spaces, `-`, `_` and `.`, and are matched case-insensitively. Quote names with spaces.
 
 ```bash
-veil create finance-core --workspace Acme
+veil create finance-team
 ```
 
-### `veil invite <channel> [--raw]`
+### `veil join [<invite code> | -] [--as <name>]`
 
-Prints the two lines to send a teammate again: the install-and-join command and the `veil join` command. With `--raw`, it prints only the code. **Share it privately, never in Slack.**
+Adds a key from an invite code, under the name it was created with.
+
+- `veil join veil1.XXXX`: the one-line form that `veil create` prints. The code is then saved in your shell history.
+- `veil join` on its own asks for the code at a hidden prompt, which keeps it out of the history.
+- `veil join -` reads the code from standard input.
+- `--as <name>` stores it under another name, e.g. if you already have a different key with that name.
+- Joining a key you already have does nothing.
+
+```console
+✓ Added key "finance-team" (c43d99f8). Messages sent with it now show as text in Slack.
+```
+
+### `veil invite <name> [--raw]`
+
+Prints the two lines to send a teammate again. With `--raw`, it prints only the code. **Share it privately, never in Slack.** This reads the key from the Keychain.
 
 ### `veil list`
 
 ```console
-#finance-core  (Acme, key c43d99f8)
-#board-room  (any workspace, key 72018193)
+finance-team  c43d99f8
+board         72018193
 ```
 
-The key ID is a short fingerprint. Every encrypted message carries it, so people can compare key IDs to check they have the same key.
+Every encrypted message carries its key ID, and orange "you don't have key …" cards show it. Compare IDs to check that people have the same key.
 
-### `veil remove <channel>`
+### `veil rename <name> <new name>`
 
-Removes the channel and deletes its key from this Mac. Encrypted messages in it then show an orange "you don't have key …" card.
+Renames the key in your list only; the key itself and other people's names for it are unchanged.
+
+### `veil remove <name>`
+
+Deletes the key from this Mac. Messages written with it then show an orange "you don't have key …" card. You can also give a key ID instead of a name.
 
 ## Settings
 
@@ -126,7 +123,7 @@ Resets one setting, or all of them, to the default.
 
 ### `veil status`
 
-A quick overview: version, running or paused, Accessibility, channels, shortcuts and start-at-login.
+A quick overview: version, running or paused, Accessibility, keys, shortcuts and start-at-login.
 
 ### `veil doctor`
 
@@ -135,7 +132,7 @@ Checks:
 - that Veil is running and not paused;
 - Accessibility access;
 - that the Slack desktop app is installed;
-- that there are channels and every key is stored;
+- that you have keys, and every one is stored in the Keychain;
 - that every shortcut works.
 
 For each problem it prints the command that fixes it. It exits with `1` if anything is wrong.
@@ -148,7 +145,7 @@ Opens System Settings at **Privacy & Security › Accessibility**, where you tur
 
 Asks the running app to save the structure of Slack's window, for fixing Veil after a Slack update.
 - **Message text is never included:** only its length, and whether it holds an encrypted message.
-- The window title is included, which names the open channel.
+- The window title is included, which names the open conversation.
 - The default file is `~/Desktop/veil-diagnose-<date>.txt`.
 
 ## Install, update, uninstall
@@ -159,7 +156,7 @@ curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
 ```
 
 ```bash
-# install and join a channel in one go
+# install and add a key in one go
 curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
 ```
 
@@ -179,7 +176,7 @@ veil uninstall
 ```
 
 ```bash
-# also delete every channel key; --yes skips the confirmation
+# also delete every key; --yes skips the confirmation
 veil uninstall --delete-keys
 ```
 
@@ -194,6 +191,6 @@ The installer:
 |---|---|
 | App | `/Applications/Veil.app` |
 | Command | `/usr/local/bin/veil` (or as above) |
-| Channel keys | Login Keychain, service "Veil channel keys". This device only; never synced to iCloud. |
-| Channels and settings | `defaults read app.veil.mac` |
+| Keys | Login Keychain, service "Veil channel keys". This device only; never synced to iCloud. |
+| Key names and settings | `defaults read app.veil.mac` |
 | Start at login | `~/Library/LaunchAgents/app.veil.mac.plist` |

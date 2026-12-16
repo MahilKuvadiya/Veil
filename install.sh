@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
 #
-# Install and join a channel in one go (the line `veil create` prints):
+# Install and add a key in one go (the line `veil create` prints):
 #
 #   curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.…
 #
@@ -11,7 +11,7 @@
 # Veil.app and the `veil` command. Contains no secrets.
 #
 # Options (after `bash -s --`):
-#   --join <code>    join a channel with this invite code (no prompt)
+#   --join <code>    add the key from this invite code (no prompt)
 #   --update         update in place: keep settings, don't ask for an invite code
 #   --skip-join      don't ask for an invite code
 #   --no-autostart   don't start Veil at login
@@ -50,7 +50,7 @@ have_tty() { [[ -r /dev/tty && -w /dev/tty ]] && { : </dev/tty; } 2>/dev/null; }
 MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
 (( MACOS_MAJOR >= 14 )) || fail "Veil needs macOS 14 or later (this Mac has $(sw_vers -productVersion))."
 
-printf '%sVeil%s: encrypted Slack channels for macOS\n' "$bold" "$reset"
+printf '%sVeil%s: encrypted Slack messages for macOS\n' "$bold" "$reset"
 
 # ---------------------------------------------------------------- download
 step "Downloading Veil"
@@ -170,13 +170,13 @@ else
   ok "Accessibility access is on"
 fi
 
-# ---------------------------------------------------------------- join a channel
+# ---------------------------------------------------------------- add a key
 if [[ -n "$JOIN_CODE" ]]; then
-  step "Joining the channel"
+  step "Adding the key"
   printf '%s' "$JOIN_CODE" | "$VEIL" join - | sed 's/^/  /' || echo "  Try again later with: veil join"
   unset JOIN_CODE
 elif [[ "$UPDATE" == 0 && "$SKIP_JOIN" == 0 ]] && have_tty; then
-  step "Join a protected channel"
+  step "Add a key"
   echo "  Paste the invite code a teammate gave you (it starts with veil1.)."
   printf '  Invite code (hidden, Return to skip): '
   read -r -s CODE </dev/tty || CODE=""
@@ -184,7 +184,7 @@ elif [[ "$UPDATE" == 0 && "$SKIP_JOIN" == 0 ]] && have_tty; then
   if [[ -n "$CODE" ]]; then
     printf '%s' "$CODE" | "$VEIL" join - | sed 's/^/  /' || echo "  Try again later with: veil join"
   else
-    echo "  Skipped. Later, run: veil join   (or start a channel with: veil create <channel>)"
+    echo "  Skipped. Later, run: veil join   (or make your own key: veil create <name>)"
   fi
   unset CODE
 fi

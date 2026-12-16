@@ -33,11 +33,12 @@ Readers ignore whitespace and zero-width characters inside the payload.
 
 ## Keys and invite codes
 
-- **Channel key:** one random 256-bit key per protected channel.
+- **Key:** a random 256-bit key, shared by everyone who should read messages written with it. Keys aren't tied to Slack channels.
 - **Invite code:**
   ```
-  veil1.<base64url(key)>.<base64url(workspace "\n" channel)>
+  veil1.<base64url(key)>.<base64url(name)>
   ```
+  Older codes carried `workspace "\n" channel` as the label. Readers still accept them and use the channel as the name.
   Base64url here has no padding.
 - **Storage:** keys live in the macOS Keychain, are available after first unlock, stay on this device only, and never sync to iCloud.
 

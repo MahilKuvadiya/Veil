@@ -1,6 +1,6 @@
 # Veil: context for Claude sessions
 
-Veil is a macOS background app. For Slack channels the user picks, messages are posted as AES-GCM ciphertext (`⟦SV1|<keyID>|<base64>⟧`). On Macs with Veil and the channel key, decrypted "cards" are drawn over the ciphertext in the Slack desktop window.
+Veil is a macOS background app. Messages written with Veil are posted to Slack as AES-GCM ciphertext (`⟦SV1|<keyID>|<base64>⟧`). On Macs with Veil and the channel key, decrypted "cards" are drawn over the ciphertext in the Slack desktop window.
 
 Read first: `README.md` (user guide), `docs/CLI.md` (command reference), `docs/PROTOCOL.md` (wire format), `docs/RELEASING.md`.
 
@@ -14,7 +14,7 @@ Read first: `README.md` (user guide), `docs/CLI.md` (command reference), `docs/P
 - **Reading Slack:** Accessibility API with `AXManualAccessibility`. Not OCR, and no injection into Slack.
 - **Scrolling:** cards **hide while scrolling** and fade back once Slack's AX positions catch up. Prediction was tried and rejected. Chromium delays AX positions by 50–500 ms with no faster source; see the git history.
 - **Layering:** the overlay floats only while Slack is active, and drops to just above Slack's window on any sign of leaving. It never joins all Spaces. `sharingType = .none`.
-- **Keys:** one random 256-bit key per channel, in the login Keychain. Invite codes (`veil1.`) are shared out-of-band. Revocation means making a new key. Read-only commands never read keys, so they never prompt.
+- **Keys:** named keys (`veil create finance-team`), deliberately **not tied to Slack channels**. Any message decrypts wherever it's posted if you hold its key; the token's keyID selects the key. The compose box remembers the last key used. Keys are stored in the login Keychain (service name "Veil channel keys" kept for compatibility). Invite codes (`veil1.`) are shared out-of-band. Revocation means making a new key. Read-only commands never read keys, so they never prompt.
 - **Signing:** a self-signed "Veil Dev" certificate, so Accessibility and Keychain access survive rebuilds. `scripts/build-app.sh` uses it automatically if it is present.
 - **Stack:** Swift 5.9 tools mode, SwiftPM, AppKit + SwiftUI, CryptoKit, Carbon hot keys, no dependencies, macOS 14+.
 - **Building:** Xcode is needed for tests and universal builds. Use `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`, since `xcode-select` points to the Command Line Tools on the dev Mac.

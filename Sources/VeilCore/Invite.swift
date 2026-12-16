@@ -1,27 +1,24 @@
 import Foundation
 
-/// An invite code carries a channel key and a label, so a teammate can join a
-/// protected channel by pasting one string.
+/// An invite code carries a key and its name, so a teammate can add it by
+/// pasting one string:
 ///
-///     veil1.<base64url(key)>.<base64url(label)>
+///     veil1.<base64url(key)>.<base64url(name)>
 ///
-/// Anyone holding the code can read the channel. Share it only over a channel
-/// you already trust (in person, a password manager, an E2E messenger), never
-/// in Slack itself.
+/// Anyone holding the code can read messages sent with the key. Share it only
+/// over a channel you already trust (in person, a password manager, an
+/// end-to-end encrypted messenger), never in Slack itself.
 public struct Invite: Equatable, Sendable {
     public let key: ChannelKey
-    public let workspace: String
-    public let channel: String
+    public let name: String
 
-    public init(key: ChannelKey, workspace: String, channel: String) {
+    public init(key: ChannelKey, name: String) {
         self.key = key
-        self.workspace = workspace
-        self.channel = channel
+        self.name = name
     }
 
     public var code: String {
-        let label = "\(workspace)\n\(channel)"
-        return "veil1." + Base64URL.encode(key.raw) + "." + Base64URL.encode(Data(label.utf8))
+        "veil1." + Base64URL.encode(key.raw) + "." + Base64URL.encode(Data(name.utf8))
     }
 
     public init(code: String) throws {
@@ -34,10 +31,9 @@ public struct Invite: Equatable, Sendable {
         else { throw VeilError.invalidInvite }
         let key: ChannelKey
         do { key = try ChannelKey(raw: raw) } catch { throw VeilError.invalidInvite }
-        let fields = label.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         self.key = key
-        self.workspace = fields.count > 0 ? String(fields[0]) : ""
-        self.channel = fields.count > 1 ? String(fields[1]) : ""
+        // Older codes carried "<workspace>\n<channel>"; the channel becomes the name.
+        self.name = label.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
     }
 }
 

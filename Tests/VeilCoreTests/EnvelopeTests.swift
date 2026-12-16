@@ -93,8 +93,20 @@ final class EnvelopeTests: XCTestCase {
         XCTAssertEqual(ring.decrypt(token), .missingKey(keyID: key.keyID))
     }
 
+    func testKeyNames() throws {
+        XCTAssertEqual(try NamedKey.validateName("  #finance-team "), "finance-team")
+        XCTAssertEqual(try NamedKey.validateName("Board room 2"), "Board room 2")
+        XCTAssertThrowsError(try NamedKey.validateName("  "))
+        XCTAssertThrowsError(try NamedKey.validateName("a/b"))
+        XCTAssertThrowsError(try NamedKey.validateName(String(repeating: "x", count: 65)))
+        let key = NamedKey(name: "Finance-Team", keyID: "c43d99f8")
+        XCTAssertTrue(key.hasName("finance-team"))
+        XCTAssertTrue(key.hasName("#FINANCE-TEAM"))
+        XCTAssertFalse(key.hasName("finance"))
+    }
+
     func testInviteRoundTrip() throws {
-        let invite = Invite(key: .generate(), workspace: "Acme Inc", channel: "board-room")
+        let invite = Invite(key: .generate(), name: "Board room")
         XCTAssertEqual(try Invite(code: invite.code), invite)
         XCTAssertThrowsError(try Invite(code: "veil1.short.QQ"))
         XCTAssertThrowsError(try Invite(code: "hello"))

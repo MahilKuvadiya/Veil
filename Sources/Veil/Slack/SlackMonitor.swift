@@ -27,7 +27,6 @@ struct SlackSnapshot: Equatable {
     /// nil when the window is not on screen (other Space, hidden).
     var windowID: CGWindowID?
     var isFrontmost = false
-    var location: SlackLocation?
     var cards: [CardModel] = []
 }
 
@@ -97,7 +96,6 @@ final class SlackMonitor: @unchecked Sendable {
     private var lastWindowIDCheck = Date.distantPast
     private var lastHitTest = Date.distantPast
     private var lastTitle: String?
-    private var lastLocation: SlackLocation?
     private var lastPublished: SlackSnapshot?
 
     init(keyring: Keyring, publish: @escaping @MainActor (SlackSnapshot) -> Void) {
@@ -191,7 +189,6 @@ final class SlackMonitor: @unchecked Sendable {
         if title != lastTitle {
             channelChanged = lastTitle != nil
             lastTitle = title
-            lastLocation = SlackLocation.parse(windowTitle: title)
         }
         if channelChanged {
             clearTracked()
@@ -247,7 +244,7 @@ final class SlackMonitor: @unchecked Sendable {
                       occluded: item.occluded)
         }
         publishIfChanged(SlackSnapshot(slackRunning: true, windowFrame: wf, windowID: cachedWindowID,
-                                       isFrontmost: isFront, location: lastLocation, cards: cards))
+                                       isFrontmost: isFront, cards: cards))
     }
 
     private func setPace(_ newPace: Pace) {

@@ -13,14 +13,14 @@ final class KeyablePanel: NSPanel {
 /// The "Secure message" box. Plaintext is typed here, never in Slack.
 @MainActor
 final class ComposerController: NSObject, NSWindowDelegate {
-    private let store: ChannelStore
+    private let store: KeyStore
     private let monitor: SlackMonitor
     private let currentSnapshot: () -> SlackSnapshot
     private let model = ComposerModel()
     private var panel: KeyablePanel?
     private var secureInputEnabled = false
 
-    init(store: ChannelStore, monitor: SlackMonitor,
+    init(store: KeyStore, monitor: SlackMonitor,
          currentSnapshot: @escaping () -> SlackSnapshot) {
         self.store = store
         self.monitor = monitor
@@ -35,12 +35,9 @@ final class ComposerController: NSObject, NSWindowDelegate {
 
     func show(keepError: Bool = false) {
         let snapshot = currentSnapshot()
-        if let match = store.channel(matching: snapshot.location) {
-            model.selectedChannelID = match.id
-        } else if !store.channels.contains(where: { $0.id == model.selectedChannelID }) {
-            model.selectedChannelID = store.channels.first?.id
-        }
-        model.slackLocation = snapshot.location
+        // The key used last, if it's still there; otherwise the first one.
+        let remembered = model.selectedKeyID ?? UserDefaults.standard.string(forKey: Shared.lastKeyKey)
+        model.selectedKeyID = store.keys.contains { $0.keyID == remembered } ? remembered : store.keys.first?.keyID
         if !keepError { model.error = nil }
 
         let panel = self.panel ?? makePanel()
@@ -112,9 +109,9 @@ final class ComposerController: NSObject, NSWindowDelegate {
         guard !model.isSending else { return }
         let text = model.text
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        guard let channel = store.channels.first(where: { $0.id == model.selectedChannelID }),
-              let key = store.keyring.key(for: channel.keyID) else {
-            model.error = "Choose a protected channel first."
+        guard let entry = store.keys.first(where: { $0.keyID == model.selectedKeyID }),
+              let key = store.keyring.key(for: entry.keyID) else {
+            model.error = store.keys.isEmpty ? "You have no keys yet. In Terminal run: veil join" : "Choose a key first."
             return
         }
         let ciphertext: String

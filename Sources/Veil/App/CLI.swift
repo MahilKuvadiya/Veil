@@ -7,7 +7,7 @@ import VeilCore
 /// `veil` script on the PATH that runs this same binary inside Veil.app, so
 /// both share the same Keychain items and preferences.
 ///
-/// Read-only commands (list, status, config, doctor) never read channel keys,
+/// Read-only commands (list, status, config, doctor) never read keys,
 /// so they never cause a Keychain prompt.
 enum CLI {
     /// Public distribution bucket: install.sh, VERSION, latest/ and v<X.Y.Z>/.
@@ -16,7 +16,7 @@ enum CLI {
     static var installURL: String { distBase + "/install.sh" }
 
     private static let commands: Set<String> = [
-        "join", "create", "invite", "list", "remove",
+        "join", "create", "invite", "list", "rename", "remove",
         "config", "start", "stop", "restart", "pause", "resume",
         "status", "doctor", "permissions", "diagnose", "update", "uninstall",
         "help", "--help", "-h", "version", "--version",
@@ -68,6 +68,7 @@ enum CLI {
         case "create": return try create(rest)
         case "invite": return try invite(rest)
         case "list": return list()
+        case "rename": return try rename(rest)
         case "remove": return try remove(rest)
         case "config": return try config(rest)
         case "start": return start()
@@ -89,49 +90,57 @@ enum CLI {
         }
     }
 
-    // MARK: - Channels
+    // MARK: - Keys
 
     @MainActor
     private static func join(_ args: [String]) throws -> Int32 {
-        let code = try readSecret(args.first, prompt: "Paste the invite code (hidden) and press Return: ")
+        let (positional, options) = try parse(args, valueOptions: ["--as"])
+        guard positional.count <= 1 else { throw UsageError(message: "Usage: veil join [<invite code>] [--as <name>]") }
+        let code = try readSecret(positional.first, prompt: "Paste the invite code (hidden) and press Return: ")
         let invite = try Invite(code: code)
-        guard !invite.channel.isEmpty else { throw VeilError.invalidInvite }
-        let store = ChannelStore(keyring: Keyring(), loadKeys: false)
-        let config = try store.add(workspace: invite.workspace, channel: invite.channel, key: invite.key)
-        print("✓ Joined \(config.displayName). Its encrypted messages now show as text in Slack.")
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
+        let name = options["--as"] ?? (invite.name.isEmpty ? "key-\(invite.key.keyID)" : invite.name)
+        if let existing = store.keys.first(where: { $0.keyID == invite.key.keyID }), options["--as"] == nil {
+            print("You already have this key, as \"\(existing.name)\".")
+            return 0
+        }
+        do {
+            let entry = try store.add(name: name, key: invite.key)
+            print("✓ Added key \"\(entry.name)\" (\(entry.keyID)). Messages sent with it now show as text in Slack.")
+        } catch KeyStore.StoreError.nameTaken(let taken) {
+            throw UsageError(message: "You already have a different key named \"\(taken)\". Add this one under another name:  veil join --as <name>")
+        }
         hintIfNotRunning()
         return 0
     }
 
     @MainActor
     private static func create(_ args: [String]) throws -> Int32 {
-        let (positional, options) = try parse(args, valueOptions: ["--workspace"])
-        guard positional.count == 1 else {
-            throw UsageError(message: "Usage: veil create <channel> [--workspace <name>]")
+        guard !args.isEmpty, !args.contains(where: { $0.hasPrefix("--") }) else {
+            throw UsageError(message: "Usage: veil create <name>   e.g. veil create finance-team")
         }
-        let store = ChannelStore(keyring: Keyring(), loadKeys: false)
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
         let key = ChannelKey.generate()
-        let config = try store.add(workspace: options["--workspace"] ?? "", channel: positional[0], key: key)
-        let invite = Invite(key: key, workspace: config.workspace, channel: config.channel)
-        print("✓ Created a key for \(config.displayName).")
-        printShareInstructions(invite.code)
+        let entry = try store.add(name: args.joined(separator: " "), key: key)
+        print("✓ Created key \"\(entry.name)\" (\(entry.keyID)).")
+        printShareInstructions(Invite(key: key, name: entry.name).code)
         hintIfNotRunning()
         return 0
     }
 
     @MainActor
     private static func invite(_ args: [String]) throws -> Int32 {
-        let (positional, _) = try parse(args, valueOptions: [], flags: ["--raw"])
-        guard positional.count == 1 else { throw UsageError(message: "Usage: veil invite <channel> [--raw]") }
-        let store = ChannelStore(keyring: Keyring(), loadKeys: false)
-        let config = try find(positional[0], in: store)
-        guard let code = store.inviteCode(for: config) else {
-            throw UsageError(message: "The key for \(config.displayName) is missing from this Mac's Keychain. Join again with an invite code.")
+        let (positional, options) = try parse(args, valueOptions: [], flags: ["--raw"])
+        guard !positional.isEmpty else { throw UsageError(message: "Usage: veil invite <name> [--raw]") }
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
+        let entry = try find(positional.joined(separator: " "), in: store)
+        guard let code = store.inviteCode(for: entry) else {
+            throw UsageError(message: "The key \"\(entry.name)\" is missing from this Mac's Keychain. Add it again with an invite code.")
         }
-        if args.contains("--raw") {
+        if options["--raw"] != nil {
             print(code)
         } else {
-            print("Invite for \(config.displayName):")
+            print("Invite for key \"\(entry.name)\":")
             printShareInstructions(code)
         }
         return 0
@@ -141,11 +150,11 @@ enum CLI {
     private static func printShareInstructions(_ code: String) {
         print("""
 
-        Send ONE of these lines to each teammate who should read the channel.
-        It contains the key: share it privately (in person, a password manager,
-        an end-to-end encrypted messenger), never in Slack, email or a ticket.
+        Send ONE of these lines to each person who should read messages sent with
+        this key. It contains the key: share it privately (in person, a password
+        manager, an end-to-end encrypted messenger), never in Slack, email or a ticket.
 
-          New to Veil (installs and joins):
+          New to Veil (installs and adds the key):
             curl -fsSL \(installURL) | bash -s -- --join \(code)
 
           Already has Veil:
@@ -155,34 +164,47 @@ enum CLI {
 
     @MainActor
     private static func list() -> Int32 {
-        let store = ChannelStore(keyring: Keyring(), loadKeys: false)
-        if store.channels.isEmpty {
-            print("No protected channels yet. Run  veil join  (with an invite code) or  veil create <channel>.")
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
+        if store.keys.isEmpty {
+            print("No keys yet. Run  veil join  (with an invite code) or  veil create <name>.")
         }
-        for channel in store.channels {
-            let workspace = channel.workspace.isEmpty ? "any workspace" : channel.workspace
-            print("#\(channel.channel)  (\(workspace), key \(channel.keyID))")
+        let width = max(4, store.keys.map(\.name.count).max() ?? 0)
+        for entry in store.keys {
+            print("\(entry.name.padding(toLength: width, withPad: " ", startingAt: 0))  \(entry.keyID)")
+        }
+        return 0
+    }
+
+    @MainActor
+    private static func rename(_ args: [String]) throws -> Int32 {
+        guard args.count == 2 else { throw UsageError(message: "Usage: veil rename <name> <new name>   (quote names with spaces)") }
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
+        let entry = try find(args[0], in: store)
+        do {
+            let renamed = try store.rename(entry, to: args[1])
+            print("✓ Renamed \"\(entry.name)\" to \"\(renamed.name)\". Only your list changes; the key is the same.")
+        } catch KeyStore.StoreError.nameTaken(let taken) {
+            throw UsageError(message: "You already have a key named \"\(taken)\".")
         }
         return 0
     }
 
     @MainActor
     private static func remove(_ args: [String]) throws -> Int32 {
-        guard args.count == 1 else { throw UsageError(message: "Usage: veil remove <channel>") }
-        let store = ChannelStore(keyring: Keyring(), loadKeys: false)
-        let config = try find(args[0], in: store)
-        store.remove(config)
-        print("✓ Removed \(config.displayName) and deleted its key from this Mac.")
+        guard !args.isEmpty else { throw UsageError(message: "Usage: veil remove <name>") }
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
+        let entry = try find(args.joined(separator: " "), in: store)
+        store.remove(entry)
+        print("✓ Removed key \"\(entry.name)\" from this Mac. Messages sent with it now show an orange \"you don't have key \(entry.keyID)\" card.")
         return 0
     }
 
     @MainActor
-    private static func find(_ name: String, in store: ChannelStore) throws -> ChannelConfig {
-        let wanted = SlackLocation.normalizeChannel(name)
-        guard let match = store.channels.first(where: { $0.channel == wanted }) else {
-            throw UsageError(message: "No protected channel named #\(wanted). See  veil list")
-        }
-        return match
+    private static func find(_ name: String, in store: KeyStore) throws -> NamedKey {
+        if let match = store.key(named: name) { return match }
+        // Also accept a key ID, as shown by `veil list` and on orange cards.
+        if let match = store.keys.first(where: { $0.keyID == name.lowercased() }) { return match }
+        throw UsageError(message: "No key named \"\(name)\". See  veil list")
     }
 
     // MARK: - Settings
@@ -355,12 +377,12 @@ enum CLI {
     @MainActor
     private static func status() -> Int32 {
         let settings = Settings.load()
-        let store = ChannelStore(keyring: Keyring(), loadKeys: false)
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
         let access = UserDefaults.standard.object(forKey: Shared.Status.accessibilityGranted) as? Bool
         print("Veil \(version)  (\(appPath))")
         print("Running:        \(isRunning ? (settings.paused ? "yes, paused" : "yes") : "no")")
         print("Accessibility:  \(access == true ? "on" : access == false ? "off" : "unknown")")
-        print("Channels:       \(store.channels.isEmpty ? "none" : store.channels.map { "#\($0.channel)" }.joined(separator: ", "))")
+        print("Keys:           \(store.keys.isEmpty ? "none" : store.keys.map(\.name).joined(separator: ", "))")
         for key in ConfigKey.allCases where key.isHotkey {
             let value = settings[key]
             let label = key.rawValue.replacingOccurrences(of: "-hotkey", with: "")
@@ -368,7 +390,7 @@ enum CLI {
             print("\((label + ":").padding(toLength: 16, withPad: " ", startingAt: 0))\(shown)")
         }
         print("Autostart:      \(Autostart.isEnabled ? "on" : "off")")
-        if !isRunning || access != true || store.channels.isEmpty {
+        if !isRunning || access != true || store.keys.isEmpty {
             print("")
             print("Something needs attention. Run  veil doctor")
         }
@@ -388,7 +410,7 @@ enum CLI {
             }
         }
         let settings = Settings.load()
-        let store = ChannelStore(keyring: Keyring(), loadKeys: false)
+        let store = KeyStore(keyring: Keyring(), loadKeys: false)
         let access = UserDefaults.standard.object(forKey: Shared.Status.accessibilityGranted) as? Bool
 
         check(ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)),
@@ -401,11 +423,11 @@ enum CLI {
         let slackInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: SlackApp.bundleIdentifiers[0]) != nil
         check(slackInstalled, "Slack desktop app is installed", "Slack desktop app not found",
               fix: "Install Slack for Mac from slack.com/downloads. Slack in a browser isn't supported.")
-        check(!store.channels.isEmpty, "\(store.channels.count) protected channel(s)", "No protected channels",
-              fix: "veil join   (paste an invite code)   or   veil create <channel>")
-        for channel in store.channels {
-            check(KeyVault.exists(keyID: channel.keyID), "Key for \(channel.displayName) is stored",
-                  "Key for \(channel.displayName) is missing", fix: "veil remove \(channel.channel), then join again with an invite code")
+        check(!store.keys.isEmpty, "\(store.keys.count) key(s)", "No keys yet",
+              fix: "veil join   (paste an invite code)   or   veil create <name>")
+        for entry in store.keys {
+            check(KeyVault.exists(keyID: entry.keyID), "Key \"\(entry.name)\" is stored",
+                  "Key \"\(entry.name)\" is missing from the Keychain", fix: "veil remove \"\(entry.name)\", then add it again with an invite code")
         }
         let registered = UserDefaults.standard.dictionary(forKey: Shared.Status.hotkeys) as? [String: String] ?? [:]
         for key in ConfigKey.allCases where key.isHotkey {
@@ -497,19 +519,19 @@ enum CLI {
         let deleteKeys = args.contains("--delete-keys")
         let app = try installedAppPath()
         if !args.contains("--yes") {
-            let what = deleteKeys ? "Veil, its settings and ALL channel keys" : "Veil and its settings (channel keys stay in your Keychain)"
+            let what = deleteKeys ? "Veil, its settings and ALL your keys" : "Veil and its settings (your keys stay in the Keychain)"
             guard confirm("Remove \(what)? [y/N] ") else { print("Cancelled."); return 1 }
         }
         stop(quiet: true)
         try? Autostart.set(false)
         if deleteKeys {
-            let store = ChannelStore(keyring: Keyring(), loadKeys: false)
-            for channel in store.channels { KeyVault.delete(keyID: channel.keyID) }
+            let store = KeyStore(keyring: Keyring(), loadKeys: false)
+            for entry in store.keys { KeyVault.delete(keyID: entry.keyID) }
         }
         if deleteKeys {
             UserDefaults.standard.removePersistentDomain(forName: Shared.bundleID)
         } else {
-            // Keep the channel list with the keys, so a reinstall picks them up.
+            // Keep the key list with the keys, so a reinstall picks them up.
             for name in UserDefaults.standard.dictionaryRepresentation().keys
             where name.hasPrefix("config.") || name.hasPrefix("state.") || name.hasPrefix("status.") {
                 UserDefaults.standard.removeObject(forKey: name)
@@ -523,7 +545,7 @@ enum CLI {
             }
         }
         try? FileManager.default.removeItem(atPath: app)
-        print("✓ Veil is uninstalled.\(deleteKeys ? "" : " Your channels and keys are kept for a reinstall; to delete them use  veil uninstall --delete-keys")")
+        print("✓ Veil is uninstalled.\(deleteKeys ? "" : " Your keys are kept for a reinstall; to delete them use  veil uninstall --delete-keys")")
         return 0
     }
 
@@ -542,15 +564,15 @@ enum CLI {
     }
 
     private static let help = """
-    veil: encrypted Slack channels for macOS
+    veil: encrypted Slack messages for macOS
 
-    Channels
-      veil join [<code>]              add a channel from an invite code (asked for, hidden, if omitted)
-      veil create <channel> [--workspace <name>]
-                                      make a key for a channel and print its invite code
-      veil invite <channel> [--raw]   print the lines to send a teammate (or just the code)
-      veil list                       list protected channels
-      veil remove <channel>           remove a channel and delete its key from this Mac
+    Keys
+      veil create <name>              make a new key and print the lines to send teammates
+      veil join [<code>] [--as <name>]  add a key from an invite code (asked for, hidden, if omitted)
+      veil invite <name> [--raw]      print the lines to send a teammate again (or just the code)
+      veil list                       list your keys
+      veil rename <name> <new name>   rename a key in your list
+      veil remove <name>              delete a key from this Mac
 
     Settings
       veil config                     show all settings

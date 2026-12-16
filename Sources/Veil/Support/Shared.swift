@@ -24,6 +24,8 @@ enum Shared {
     }
 
     static let pausedKey = "state.paused"
+    /// The key the secure message box used last (a key ID).
+    static let lastKeyKey = "state.lastKey"
     static let peekingKey = "state.peeking"
 
     static func post(_ name: Notification.Name, _ userInfo: [String: String]? = nil) {

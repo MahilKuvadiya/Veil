@@ -51,11 +51,17 @@ final class ReferenceVectorTests: XCTestCase {
         }
     }
 
-    func testParsesReferenceInvite() throws {
+    /// The reference vector is an older-format code ("Acme\nfinance-core");
+    /// those must keep working, with the channel as the name.
+    func testParsesLegacyReferenceInvite() throws {
         let invite = try Invite(code: ReferenceVectors.invite)
         XCTAssertEqual(invite.key, key)
-        XCTAssertEqual(invite.workspace, "Acme")
-        XCTAssertEqual(invite.channel, "finance-core")
-        XCTAssertEqual(invite.code, ReferenceVectors.invite)
+        XCTAssertEqual(invite.name, "finance-core")
+    }
+
+    func testInviteMatchesReferenceEncoding() throws {
+        // tools/veil_ref.py invite(key, "finance-team")
+        XCTAssertEqual(Invite(key: key, name: "finance-team").code,
+                       "veil1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.ZmluYW5jZS10ZWFt")
     }
 }

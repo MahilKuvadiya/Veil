@@ -9,7 +9,7 @@ import VeilCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keyring = Keyring()
-    private lazy var store = ChannelStore(keyring: keyring)
+    private lazy var store = KeyStore(keyring: keyring)
     private let overlay = OverlayController()
     private var monitor: SlackMonitor!
     private var composer: ComposerController!
@@ -28,12 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         composer = ComposerController(store: store, monitor: monitor,
                                       currentSnapshot: { [weak self] in self?.latestSnapshot ?? SlackSnapshot() })
 
-        store.$channels.dropFirst().sink { [weak self] _ in
+        store.$keys.dropFirst().sink { [weak self] _ in
             self?.monitor.rescanSoon()
         }.store(in: &subscriptions)
 
         let center = DistributedNotificationCenter.default()
-        center.addObserver(forName: ChannelStore.changedNotification, object: nil, queue: .main) { [weak self] note in
+        center.addObserver(forName: KeyStore.changedNotification, object: nil, queue: .main) { [weak self] note in
             let sender = note.object as? String
             MainActor.assumeIsolated {
                 guard let self, sender != String(ProcessInfo.processInfo.processIdentifier) else { return }

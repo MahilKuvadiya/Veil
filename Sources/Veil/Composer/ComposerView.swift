@@ -4,28 +4,24 @@ import VeilCore
 @MainActor
 final class ComposerModel: ObservableObject {
     @Published var text = ""
-    @Published var selectedChannelID: UUID?
+    /// The key to encrypt with, by key ID. Remembered between messages.
+    @Published var selectedKeyID: String? {
+        didSet { if let selectedKeyID { UserDefaults.standard.set(selectedKeyID, forKey: Shared.lastKeyKey) } }
+    }
     @Published var error: String?
     @Published var isSending = false
-    /// The channel Slack is showing, when it differs from the selected one.
-    @Published var slackLocation: SlackLocation?
 
     var byteCount: Int { text.utf8.count }
 }
 
 struct ComposerView: View {
     @ObservedObject var model: ComposerModel
-    @ObservedObject var store: ChannelStore
+    @ObservedObject var store: KeyStore
     var onSend: () -> Void
     var onCancel: () -> Void
 
-    private var selected: ChannelConfig? {
-        store.channels.first { $0.id == model.selectedChannelID }
-    }
-
-    private var mismatchWarning: String? {
-        guard let location = model.slackLocation, let selected, !selected.matches(location) else { return nil }
-        return "Slack is showing \(location.channel), not #\(selected.channel). The message will be posted to \(location.channel), encrypted with the #\(selected.channel) key."
+    private var selected: NamedKey? {
+        store.keys.first { $0.keyID == model.selectedKeyID }
     }
 
     var body: some View {
@@ -34,26 +30,20 @@ struct ComposerView: View {
                 Image(systemName: "lock.fill").foregroundStyle(.green)
                 Text("Secure message").font(.headline)
                 Spacer()
-                if store.channels.isEmpty {
-                    Text("No protected channels. In Terminal run: veil join")
+                if store.keys.isEmpty {
+                    Text("No keys yet. In Terminal run: veil join")
                         .font(.callout.monospaced())
                         .foregroundStyle(.secondary)
                 } else {
-                    Picker("Channel", selection: $model.selectedChannelID) {
-                        ForEach(store.channels) { channel in
-                            Text(channel.displayName).tag(Optional(channel.id))
+                    Picker("Key", selection: $model.selectedKeyID) {
+                        ForEach(store.keys) { entry in
+                            Text("🔑 \(entry.name)").tag(Optional(entry.keyID))
                         }
                     }
                     .labelsHidden()
                     .frame(maxWidth: 240)
+                    .help("Only people who have this key can read the message")
                 }
-            }
-
-            if let warning = mismatchWarning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             ComposerTextView(text: $model.text, onSubmit: onSend, onCancel: onCancel)

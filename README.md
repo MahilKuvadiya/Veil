@@ -1,12 +1,14 @@
-# Veil: encrypted Slack channels on macOS
+# Veil: encrypted Slack messages on macOS
 
-Veil keeps sensitive Slack channels readable only by the people who should read them.
+Veil lets a group of people talk in Slack without Slack being able to read what they say.
 
-Messages you send in a protected channel are posted **encrypted**. On a Mac with Veil and the channel's key, Veil draws the real text on top of the encrypted text, right inside the Slack app. Everyone and everything else sees only gibberish:
+Messages you write with Veil are posted **encrypted**. On a Mac with Veil and the right **key**, Veil draws the real text on top of the encrypted text, right inside the Slack app. Everyone and everything else sees only gibberish:
 - Slack's servers, search, exports and admins;
 - integrations and bots;
 - Slack on the web or on phones;
 - anyone without the key.
+
+A key isn't tied to a channel. Post encrypted messages in any channel, DM or thread: whoever holds the key reads them there. Each message carries the ID of the key it was written with, so Veil always knows which of your keys opens it.
 
 ```
 You press ⌥⌘E and type "hi I am Mahil"
@@ -42,33 +44,33 @@ When it finishes, `veil doctor` checks that everything works.
 
 ---
 
-## Setting up a channel
+## Setting up a key
 
-**Start protecting a channel** (one person does this):
+**Create a key** (one person does this), and give it a name for the group:
 
 ```bash
-veil create finance-core --workspace Acme
+veil create finance-team
 ```
 
-It prints two ready-to-send lines. Send **one** of them to each person who should read the channel.
+It prints two ready-to-send lines. Send **one** of them to each person who should read the messages.
 
-**Teammates new to Veil:** this one command installs Veil and joins the channel.
+**People new to Veil:** this one command installs Veil and adds the key.
 
 ```bash
 curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
 ```
 
-**Teammates who already have Veil:**
+**People who already have Veil:**
 
 ```bash
 veil join veil1.XXXX
 ```
 
-Need the lines again later, e.g. for a new teammate? Run `veil invite finance-core`.
+Need the lines again later, e.g. for a new teammate? Run `veil invite finance-team`.
 
-> ⚠️ **The `veil1.…` code is the key.** Anyone who has it can read the channel. Share it **in person, through a password manager or through an end-to-end encrypted messenger**, never in Slack, email or a ticket. Commands you run are saved in your shell history. To keep the code out of it, run plain `veil join` and paste the code at the hidden prompt instead.
+> ⚠️ **The `veil1.…` code is the key.** Anyone who has it can read every message written with it. Share it **in person, through a password manager or through an end-to-end encrypted messenger**, never in Slack, email or a ticket. Commands you run are saved in your shell history. To keep the code out of it, run plain `veil join` and paste the code at the hidden prompt instead.
 
-The channel and workspace names must match what Slack shows in its window title, e.g. `finance-core (Channel) - Acme - Slack`. Leave out `--workspace` to match the channel in any workspace.
+You can hold as many keys as you like, e.g. one per team or project. `veil list` shows them.
 
 ---
 
@@ -76,7 +78,7 @@ The channel and workspace names must match what Slack shows in its window title,
 
 | Shortcut | What it does |
 |---|---|
-| **⌥⌘E** | Opens a small box. Type your message and press Return. Veil encrypts it and posts it in the Slack channel you have open. |
+| **⌥⌘E** | Opens a small box. Type your message and press Return. Veil encrypts it with the chosen key and posts it in the Slack conversation you have open. |
 | **⌥⌘O** (hold) | Shows the original encrypted text instead of Veil's cards, while you hold it. |
 | **⌥⌘P** | Pauses or resumes Veil. |
 
@@ -101,12 +103,12 @@ veil config reset                     # back to the defaults
 Changes apply immediately; there's no need to restart.
 
 **Writing messages:**
-- **Always use ⌥⌘E for protected channels.** If you type in Slack's own message box, Slack receives and saves your text, including drafts, before you send.
+- **Always use ⌥⌘E for anything sensitive.** If you type in Slack's own message box, Slack receives and saves your text, including drafts, before you send.
 - Return sends; Shift-Return starts a new line; Esc closes the box.
-- If Slack is showing a different channel than the key you picked, the box warns you.
+- The box shows which key it will use. It remembers your last choice, and you switch with the menu in the box.
 
 **What you'll see:**
-- Each encrypted message gets a card on top of it: green **🔒 text** when Veil can decrypt it, orange when you don't have that channel's key, red when the message was damaged or altered.
+- Each encrypted message gets a card on top of it: green **🔒 text** when Veil can decrypt it, orange when you don't have that key, red when the message was damaged or altered.
 - While you scroll, the cards hide and come back as soon as Slack has settled.
 - Screenshots, screen recordings and screen sharing show the encrypted text, not the cards.
 
@@ -116,11 +118,12 @@ Changes apply immediately; there's no need to restart.
 
 | Command | What it does |
 |---|---|
-| `veil join [<code>]` | Add a channel from an invite code (asked for, hidden, if you leave it out) |
-| `veil create <channel> [--workspace <name>]` | Make a key for a channel and print its invite code |
-| `veil invite <channel>` | Print the lines to send a teammate again |
-| `veil list` | List protected channels |
-| `veil remove <channel>` | Remove a channel and delete its key from this Mac |
+| `veil create <name>` | Make a new key and print the lines to send teammates |
+| `veil join [<code>] [--as <name>]` | Add a key from an invite code (asked for, hidden, if you leave it out) |
+| `veil invite <name>` | Print the lines to send a teammate again |
+| `veil list` | List your keys and their IDs |
+| `veil rename <name> <new name>` | Rename a key in your list |
+| `veil remove <name>` | Delete a key from this Mac |
 | `veil config` / `config set` / `config reset` | Show or change settings |
 | `veil start` / `stop` / `restart` | Run or quit the background app |
 | `veil pause` / `resume` | Stop or restart decrypting on screen |
@@ -139,10 +142,10 @@ Details and examples: [docs/CLI.md](docs/CLI.md).
 
 There's no way to take a key back from someone who already has it. To remove someone:
 
-1. `veil remove <channel>`, then `veil create <channel>` to make a new key.
+1. `veil remove finance-team`, then `veil create finance-team` to make a new key.
 2. Send the new invite code to everyone who should keep access. They run `veil join`.
 
-Messages sent with the old key stay readable only to people who still have the old key.
+Messages sent with the old key stay readable only to people who still have the old key. New messages use the new one.
 
 ---
 
@@ -156,8 +159,8 @@ veil doctor
 
 | Problem | Fix |
 |---|---|
-| Cards don't appear | `veil doctor`. Usually Accessibility is off (`veil permissions`), Veil is paused (`veil resume`), or the channel name doesn't match Slack's title (`veil list`, then `veil remove` and `veil join` again). |
-| Orange "you don't have key …" | You haven't joined that channel, or it was given a new key. Ask for the current invite code and run `veil join`. |
+| Cards don't appear | `veil doctor`. Usually Accessibility is off (`veil permissions`) or Veil is paused (`veil resume`). |
+| Orange "you don't have key …" | The message was written with a key you don't have, or with a key that was replaced. Ask for the current invite code and run `veil join`. `veil list` shows your key IDs to compare. |
 | A shortcut does nothing | Another app uses that combination. `veil doctor` shows which shortcut failed; pick another with `veil config set …`. |
 | `veil: command not found` | Open a new Terminal window. If it still fails, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`. |
 | After a Slack update cards stopped working | Run `veil diagnose` and send the file it saves (it contains no message text). |
@@ -167,8 +170,8 @@ veil doctor
 ## Uninstall
 
 ```bash
-veil uninstall                # keeps channel keys in your Keychain, in case you reinstall
-veil uninstall --delete-keys  # also deletes every channel key from this Mac
+veil uninstall                # keeps your keys, in case you reinstall
+veil uninstall --delete-keys  # also deletes every key from this Mac
 ```
 
 ---
