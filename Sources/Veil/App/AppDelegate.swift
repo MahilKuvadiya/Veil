@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var permissionTimer: Timer?
     private var monitorRunning = false
     private var subscriptions = Set<AnyCancellable>()
+    private var eventMonitors: [Any] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         monitor = SlackMonitor(keyring: keyring) { [weak self] snapshot in
@@ -40,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }.store(in: &subscriptions)
 
         setUpStatusItem()
+        observeSystemEvents()
         HotKeys.shared.register(keyCode: kVK_ANSI_E, modifiers: cmdKey | optionKey) { [weak self] in
             self?.composer.toggle()
         }
@@ -48,6 +50,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         startWhenTrusted(prompt: true)
+    }
+
+    // MARK: - Reacting instantly to app, Space and input changes
+
+    private func observeSystemEvents() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let id = app?.bundleIdentifier, SlackApp.bundleIdentifiers.contains(id) {
+                    self.overlay.slackActivated()
+                } else {
+                    self.overlay.otherAppActivated()
+                }
+                self.monitor.kick()
+            }
+        }
+        for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
+                     NSWorkspace.didDeactivateApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.monitor.kick() }
+            }
+        }
+        center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.overlay.spaceChanged()
+                self?.monitor.kick()
+            }
+        }
+
+        // Global monitors see input meant for other apps (needs Accessibility).
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                // NSEvent.mouseLocation is Cocoa (bottom-left); convert to AX (top-left).
+                let cocoa = NSEvent.mouseLocation
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+                self?.overlay.mouseDown(atAX: CGPoint(x: cocoa.x, y: primaryHeight - cocoa.y))
+                self?.monitor.kick()
+            }
+        }) { eventMonitors.append(m) }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel, .leftMouseUp, .leftMouseDragged], handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.monitor.kick() }
+        }) { eventMonitors.append(m) }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.overlay.commandKey(isDown: event.modifierFlags.contains(.command))
+            }
+        }) { eventMonitors.append(m) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

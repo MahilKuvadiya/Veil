@@ -2,13 +2,31 @@ import AppKit
 
 /// A transparent, click-through window laid exactly over the Slack window. It
 /// holds one CardView per encrypted message.
+///
+/// Layering rules (the point is that decrypted text never sits on top of
+/// another app, even for a frame):
+///
+/// - Slack is the active app: the panel floats, so clicks inside Slack (which
+///   raise Slack's window) never cover the cards.
+/// - As soon as anything suggests leaving Slack (a click outside its window,
+///   ⌘ held for ⌘-Tab, another app activating, a Space switch), the panel drops
+///   to normal level, directly above Slack's window. Whatever comes forward
+///   then covers it, handled by the window server with no delay.
+/// - Coming back to Slack: the panel goes back on top straight away, before or
+///   as Slack's window rises.
 @MainActor
 final class OverlayController {
     private let panel: NSPanel
     private let root = FlippedView()
     private var cards: [String: (clip: NSView, card: CardView)] = [:]
-    private var lastOrdering: (front: Bool, windowID: CGWindowID)?
-    private var applyCount = 0
+    private var snapshot = SlackSnapshot()
+    private var lastOrderedFloating: Bool?
+    private var lastOrderedWindowID: CGWindowID?
+    private var lastReorder = Date.distantPast
+
+    /// Set while something suggests the user is leaving Slack (⌘ held, a click
+    /// outside Slack). Keeps the panel at normal level.
+    private var leaving = false
 
     var isPaused = false {
         didSet { if isPaused { hide() } }
@@ -29,7 +47,9 @@ final class OverlayController {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        // Not .canJoinAllSpaces: the panel must stay on Slack's Space and never
+        // follow the user to another one.
+        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
         // Keep decrypted text out of screenshots, screen recordings and screen
         // sharing: capture sees only the ciphertext underneath. Best effort:
         // some newer capture paths in macOS may not honour it.
@@ -39,6 +59,7 @@ final class OverlayController {
     }
 
     func apply(_ snapshot: SlackSnapshot) {
+        self.snapshot = snapshot
         guard !isPaused,
               let windowFrame = snapshot.windowFrame,
               let windowID = snapshot.windowID,
@@ -51,9 +72,54 @@ final class OverlayController {
         let target = Geometry.cocoaRect(fromAX: windowFrame)
         if panel.frame != target { panel.setFrame(target, display: false) }
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layoutCards(snapshot.cards, windowOrigin: windowFrame.origin)
-        order(front: snapshot.isFrontmost, windowID: windowID)
+        CATransaction.commit()
+        order(windowID: windowID, force: false)
     }
+
+    // MARK: - Events (called synchronously from AppDelegate's event monitors)
+
+    /// Slack became the active app.
+    func slackActivated() {
+        leaving = false
+        reorderNow()
+    }
+
+    /// Another app became active.
+    func otherAppActivated() {
+        reorderNow()
+    }
+
+    /// The user switched Space: hide now; the next snapshot shows the panel
+    /// again if Slack's window is on the new Space.
+    func spaceChanged() {
+        hide()
+    }
+
+    /// A mouse-down anywhere on screen (global monitor), in AX coordinates.
+    /// A click outside Slack's window means the user may be leaving Slack.
+    func mouseDown(atAX point: CGPoint) {
+        guard let frame = snapshot.windowFrame else { return }
+        let insideSlack = frame.contains(point) && topmostWindowOwner(at: point) == .slack
+        if insideSlack {
+            leaving = false
+        } else {
+            leaving = true
+        }
+        reorderNow()
+    }
+
+    /// ⌘ pressed or released anywhere (global monitor). ⌘ is how ⌘-Tab, ⌘-H
+    /// and ⌘-` start, so drop to normal level while it is held.
+    func commandKey(isDown: Bool) {
+        let wasLeaving = leaving
+        leaving = isDown
+        if leaving != wasLeaving { reorderNow() }
+    }
+
+    // MARK: - Layout
 
     private func layoutCards(_ models: [CardModel], windowOrigin: CGPoint) {
         var keep = Set<String>()
@@ -64,8 +130,10 @@ final class OverlayController {
                 entry = existing
             } else {
                 let clip = FlippedView()
+                clip.wantsLayer = true
                 clip.clipsToBounds = true
                 let card = CardView()
+                card.wantsLayer = true
                 clip.addSubview(card)
                 root.addSubview(clip)
                 entry = (clip, card)
@@ -94,14 +162,28 @@ final class OverlayController {
         }
     }
 
-    /// When Slack is in front, float above it. When another app is in front,
-    /// sit directly above Slack's window so other apps' windows still cover us.
-    private func order(front: Bool, windowID: CGWindowID) {
-        applyCount += 1
-        let changed = lastOrdering == nil || lastOrdering!.front != front || lastOrdering!.windowID != windowID
-        guard changed || !panel.isVisible || applyCount % 30 == 0 else { return }
-        lastOrdering = (front, windowID)
-        if front {
+    // MARK: - Ordering
+
+    private var shouldFloat: Bool {
+        guard !leaving, let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return false }
+        return SlackApp.bundleIdentifiers.contains(front)
+    }
+
+    private func reorderNow() {
+        guard let windowID = snapshot.windowID, !snapshot.cards.isEmpty, !isPaused else { return }
+        order(windowID: windowID, force: true)
+    }
+
+    private func order(windowID: CGWindowID, force: Bool) {
+        let floating = shouldFloat
+        let changed = floating != lastOrderedFloating || windowID != lastOrderedWindowID
+        // A periodic re-assert covers anything we did not see happen.
+        let stale = Date().timeIntervalSince(lastReorder) > 0.25
+        guard force || changed || stale || !panel.isVisible else { return }
+        lastOrderedFloating = floating
+        lastOrderedWindowID = windowID
+        lastReorder = Date()
+        if floating {
             panel.level = .floating
             panel.orderFrontRegardless()
         } else {
@@ -112,6 +194,32 @@ final class OverlayController {
 
     func hide() {
         if panel.isVisible { panel.orderOut(nil) }
-        lastOrdering = nil
+        lastOrderedFloating = nil
+        lastOrderedWindowID = nil
+    }
+
+    // MARK: - Hit testing on screen
+
+    private enum Owner { case slack, other }
+
+    /// Whose window is topmost at a point (AX coordinates), ignoring Veil's own.
+    private func topmostWindowOwner(at point: CGPoint) -> Owner {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return .other }
+        let me = Int(ProcessInfo.processInfo.processIdentifier)
+        let slackPID = NSRunningApplication.runningApplications(withBundleIdentifier: SlackApp.bundleIdentifiers[0])
+            .first.map { Int($0.processIdentifier) }
+        for info in list {
+            guard let owner = info[kCGWindowOwnerPID as String] as? Int, owner != me,
+                  let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  bounds.contains(point)
+            else { continue }
+            // The menu bar and its extras are not "leaving Slack".
+            if let layer = info[kCGWindowLayer as String] as? Int, layer >= 24 { continue }
+            return owner == slackPID ? .slack : .other
+        }
+        return .other
     }
 }

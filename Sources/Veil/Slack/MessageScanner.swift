@@ -26,6 +26,16 @@ struct MessageScanner {
     var maxDepth = 90
     private static let ancestorsKept = 64
 
+    /// Parts of Slack's window that never hold message text. Not descending
+    /// into them more than halves a scan (the channel sidebar alone is an
+    /// AXOutline with about half the nodes). The message box (AXTextArea) is
+    /// skipped too: a token in it is one being sent, not one to cover.
+    private static let skippedRoles: Set<String> = [
+        "AXOutline", "AXButton", "AXPopUpButton", "AXRadioButton", "AXCheckBox", "AXMenuButton",
+        "AXToolbar", "AXTabGroup", "AXImage", "AXTextArea", "AXTextField", "AXComboBox",
+        "AXScrollBar", "AXSlider", "AXLink",
+    ]
+
     func scan(window: AXUIElement, bounds: CGRect) -> [ScannedSecret] {
         guard let root = AX.info(window) else { return [] }
         var budget = maxNodes
@@ -65,7 +75,7 @@ struct MessageScanner {
         }
         collect(run, clip: clip, ancestors: path, into: &results)
 
-        for info in infos where info.role != kAXStaticTextRole {
+        for info in infos where info.role != kAXStaticTextRole && !Self.skippedRoles.contains(info.role) {
             // Skip subtrees that are entirely outside the visible area.
             if let f = info.frame, f.width > 0, f.height > 0, !f.intersects(clip) { continue }
             visit(info, depth: depth + 1, clip: clip, ancestors: path, budget: &budget, results: &results)

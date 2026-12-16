@@ -15,7 +15,11 @@ CONFIG="${CONFIG:-release}"
 BUNDLE_ID="${BUNDLE_ID:-app.veil.mac}"
 VERSION="${VERSION:-0.1.0}"
 BUILD="${BUILD:-$(date +%Y%m%d%H%M)}"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+# Default to the local "Veil Dev" certificate when it exists, so macOS keeps the
+# Accessibility permission across rebuilds; otherwise sign ad-hoc.
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+    if security find-certificate -c "Veil Dev" >/dev/null 2>&1; then SIGN_IDENTITY="Veil Dev"; else SIGN_IDENTITY="-"; fi
+fi
 
 swift build -c "$CONFIG"
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
@@ -28,7 +32,9 @@ sed -e "s/__BUNDLE_ID__/$BUNDLE_ID/" -e "s/__VERSION__/$VERSION/" -e "s/__BUILD_
     Resources/Info.plist > "$APP/Contents/Info.plist"
 
 SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
-if [[ "$SIGN_IDENTITY" != "-" ]]; then
+# Hardened runtime and a secure timestamp are what notarization needs; they
+# only apply to a real Developer ID certificate.
+if [[ "$SIGN_IDENTITY" == Developer\ ID* ]]; then
     SIGN_ARGS+=(--options runtime --timestamp)
 fi
 codesign "${SIGN_ARGS[@]}" "$APP"
