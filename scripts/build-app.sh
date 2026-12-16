@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 
 CONFIG="${CONFIG:-release}"
 BUNDLE_ID="${BUNDLE_ID:-app.veil.mac}"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 BUILD="${BUILD:-$(date +%Y%m%d%H%M)}"
 # Default to the local "Veil Dev" certificate when it exists, so macOS keeps the
 # Accessibility permission across rebuilds; otherwise sign ad-hoc.
@@ -21,8 +21,13 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     if security find-certificate -c "Veil Dev" >/dev/null 2>&1; then SIGN_IDENTITY="Veil Dev"; else SIGN_IDENTITY="-"; fi
 fi
 
-swift build -c "$CONFIG"
-BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+# UNIVERSAL=1 builds for both Apple Silicon and Intel Macs (needs Xcode).
+ARCH_ARGS=()
+if [[ "${UNIVERSAL:-0}" == "1" ]]; then
+    ARCH_ARGS=(--arch arm64 --arch x86_64)
+fi
+swift build -c "$CONFIG" ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"}
+BIN_DIR="$(swift build -c "$CONFIG" ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} --show-bin-path)"
 
 APP="build/Veil.app"
 rm -rf "$APP"

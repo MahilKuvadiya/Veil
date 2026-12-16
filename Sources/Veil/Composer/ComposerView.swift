@@ -18,7 +18,6 @@ struct ComposerView: View {
     @ObservedObject var store: ChannelStore
     var onSend: () -> Void
     var onCancel: () -> Void
-    var onOpenSettings: () -> Void
 
     private var selected: ChannelConfig? {
         store.channels.first { $0.id == model.selectedChannelID }
@@ -36,7 +35,9 @@ struct ComposerView: View {
                 Text("Secure message").font(.headline)
                 Spacer()
                 if store.channels.isEmpty {
-                    Button("Add a protected channel…", action: onOpenSettings)
+                    Text("No protected channels. In Terminal run: veil join")
+                        .font(.callout.monospaced())
+                        .foregroundStyle(.secondary)
                 } else {
                     Picker("Channel", selection: $model.selectedChannelID) {
                         ForEach(store.channels) { channel in

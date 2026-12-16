@@ -1,30 +1,26 @@
 # Veil: context for Claude sessions
 
-Veil is a macOS menu bar app. For Slack channels the user picks, messages are posted as AES-GCM ciphertext (`⟦SV1|<keyID>|<base64>⟧`). On Macs with Veil and the channel key, decrypted text is drawn over the ciphertext in the Slack desktop window. The goal is to stop data leaks from sensitive channels. Read `README.md` (architecture, build, spike checklist) and `docs/PROTOCOL.md` (wire format) first.
+Veil is a macOS background app. For Slack channels the user picks, messages are posted as AES-GCM ciphertext (`⟦SV1|<keyID>|<base64>⟧`). On Macs with Veil and the channel key, decrypted "cards" are drawn over the ciphertext in the Slack desktop window.
 
-## Decisions already made (do not re-litigate without the user)
-- **Reading:** macOS Accessibility API on Slack's Electron app, with `AXManualAccessibility = true`. Not OCR, and not injecting into or patching Slack.
-- **Overlay:** a transparent, click-through `NSPanel` with one opaque card per message and `sharingType = .none`.
-- **Sending:** Veil's own composer (⌥⌘E), which encrypts, pastes into Slack's box and presses Return. Plaintext is never typed into Slack, because Slack syncs drafts to its servers.
-- **Keys:** one shared random 256-bit key per channel, in the Keychain (this device only). Distributed through `veil1.` invite codes shared out-of-band. Revocation means making a new key.
-- **Defaults chosen while the user had not answered:** text only (no files), Mac Slack desktop only, separate composer, self-install.
-- **Stack:** Swift 5.9 tools mode, SwiftPM, AppKit + SwiftUI, CryptoKit, Carbon hot keys, no third-party dependencies, macOS 14+. Distributed outside the App Store (sandboxed apps can't use AX on other apps).
+Read first: `README.md` (user guide), `docs/CLI.md` (command reference), `docs/PROTOCOL.md` (wire format), `docs/RELEASING.md`.
 
-## Status
-- All code was written in a Linux cloud session with **no Swift toolchain**, so it has **never been compiled or run**. A static review found no definite compile errors.
-- The crypto format is cross-checked against `tools/veil_ref.py`, an independent Python implementation. Its vectors are in `Tests/VeilCoreTests/ReferenceVectorTests.swift`.
-- CI (`.github/workflows/ci.yml`) builds and tests on a macOS runner.
-
-## Next steps
-1. Run `swift test` and `scripts/build-app.sh`, then fix any compile errors.
-2. Run `open build/Veil.app`, grant Accessibility, add a channel, and walk through the spike checklist in the README with real Slack.
-3. Tune heuristics using **Settings › General › Save Slack Structure Report…**. The likely spots:
-   - Window-title parsing: `Sources/VeilCore/SlackLocation.swift`
-   - Composer detection: `SlackApp.composerElement`
-   - Text-run joining: `MessageScanner`
-   - Popup occlusion hit test: `SlackMonitor.isOccluded`
-4. Later phases: Touch ID auto-lock, key rotation UI, threads polish, exact token bounds via `AXBoundsForRange`, Sparkle updates, Developer ID notarization and MDM packaging.
+## Decisions (do not re-litigate without the user)
+- **No UI except the cards and the secure message box.** No settings window and no menu bar icon. Everything is set up through the `veil` command, which is the same binary run from inside Veil.app via a wrapper script.
+- **Install** with one command: `curl … install.sh | bash`. It downloads the GitHub release `Veil.zip`, pins the signing certificate's SHA-1, and installs the app and the `veil` wrapper. It also enables autostart (a LaunchAgent that runs `open -g`), waits for Accessibility, and asks for the invite code with hidden input.
+- **Shortcuts are configurable** (`veil config set …`):
+  - compose: ⌥⌘E
+  - peek / show original: ⌥⌘O, hold, or toggle via `peek-mode`
+  - pause: ⌥⌘P
+- **Reading Slack:** Accessibility API with `AXManualAccessibility`. Not OCR, and no injection into Slack.
+- **Scrolling:** cards **hide while scrolling** and fade back once Slack's AX positions catch up. Prediction was tried and rejected. Chromium delays AX positions by 50–500 ms with no faster source; see the git history.
+- **Layering:** the overlay floats only while Slack is active, and drops to just above Slack's window on any sign of leaving. It never joins all Spaces. `sharingType = .none`.
+- **Keys:** one random 256-bit key per channel, in the login Keychain. Invite codes (`veil1.`) are shared out-of-band. Revocation means making a new key. Read-only commands never read keys, so they never prompt.
+- **Signing:** a self-signed "Veil Dev" certificate, so Accessibility and Keychain access survive rebuilds. `scripts/build-app.sh` uses it automatically if it is present.
+- **Stack:** Swift 5.9 tools mode, SwiftPM, AppKit + SwiftUI, CryptoKit, Carbon hot keys, no dependencies, macOS 14+.
+- **Building:** Xcode is needed for tests and universal builds. Use `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`, since `xcode-select` points to the Command Line Tools on the dev Mac.
 
 ## Conventions
-- Never log or persist plaintext. Message text in diagnostics must stay redacted.
-- Git pushes use the gh account `MahilKuvadiya` explicitly. Do not switch the active gh account.
+- Never log or persist plaintext. Diagnostics and traces carry numbers and structure only.
+- Don't type, click or switch apps on the user's Mac without asking first.
+- Don't trigger Keychain prompts during development; test Keychain paths at the end, with the user.
+- Git pushes and releases use the gh account `MahilKuvadiya` explicitly (`gh auth token --user MahilKuvadiya`). Never switch the active gh account. The GitHub repo is `MahilKuvadiya/Veil` and is **public**; ask before pushing or publishing.

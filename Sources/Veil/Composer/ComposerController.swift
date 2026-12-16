@@ -16,17 +16,15 @@ final class ComposerController: NSObject, NSWindowDelegate {
     private let store: ChannelStore
     private let monitor: SlackMonitor
     private let currentSnapshot: () -> SlackSnapshot
-    private let openSettings: () -> Void
     private let model = ComposerModel()
     private var panel: KeyablePanel?
     private var secureInputEnabled = false
 
     init(store: ChannelStore, monitor: SlackMonitor,
-         currentSnapshot: @escaping () -> SlackSnapshot, openSettings: @escaping () -> Void) {
+         currentSnapshot: @escaping () -> SlackSnapshot) {
         self.store = store
         self.monitor = monitor
         self.currentSnapshot = currentSnapshot
-        self.openSettings = openSettings
     }
 
     var isVisible: Bool { panel?.isVisible == true }
@@ -73,8 +71,7 @@ final class ComposerController: NSObject, NSWindowDelegate {
         panel.delegate = self
         let view = ComposerView(model: model, store: store,
                                 onSend: { [weak self] in self?.send() },
-                                onCancel: { [weak self] in self?.close() },
-                                onOpenSettings: { [weak self] in self?.close(); self?.openSettings() })
+                                onCancel: { [weak self] in self?.close() })
         let hosting = NSHostingView(rootView: view)
         hosting.frame = panel.contentRect(forFrameRect: panel.frame)
         hosting.autoresizingMask = [.width, .height]

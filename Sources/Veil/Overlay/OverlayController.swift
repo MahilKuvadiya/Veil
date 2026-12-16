@@ -48,6 +48,32 @@ final class OverlayController {
         didSet { if isPaused { hide() } }
     }
 
+    /// "Show original": while true, cards are invisible so the encrypted text
+    /// Slack really has is on screen.
+    var isPeeking = false {
+        didSet { if isPeeking != oldValue { updateAlpha(animated: false) } }
+    }
+
+    /// Cards are invisible while peeking or scrolling, visible otherwise.
+    private func updateAlpha(animated: Bool) {
+        let target: CGFloat = (isPeeking || scrollHiding) ? 0 : 1
+        guard panel.alphaValue != target else { return }
+        if animated && target == 1 {
+            let panel = self.panel
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.08
+                panel.animator().alphaValue = 1
+            }
+        } else {
+            // Through the animator, so it also cancels a fade-in in progress.
+            let panel = self.panel
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                panel.animator().alphaValue = target
+            }
+        }
+    }
+
     /// Light, dark, or follow the system. Slack follows the system by default.
     var appearance: NSAppearance? {
         get { panel.appearance }
@@ -130,7 +156,7 @@ final class OverlayController {
             expectedMove = 0
             scrollStartY = Dictionary(snapshot.cards.filter { $0.frame.height >= 8 }.map { ($0.id, $0.frame.minY) },
                                       uniquingKeysWith: { a, _ in a })
-            panel.alphaValue = 0
+            updateAlpha(animated: false)
         }
         // scrollingDeltaY already includes natural scrolling: positive moves
         // the content down, 1:1 in points for a trackpad.
@@ -187,11 +213,7 @@ final class OverlayController {
         guard done else { scheduleShowCheck(); return }
         scrollHiding = false
         scrollStartY = [:]
-        let panel = self.panel
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.08
-            panel.animator().alphaValue = 1
-        }
+        updateAlpha(animated: true)
     }
 
     private func scheduleShowCheck() {

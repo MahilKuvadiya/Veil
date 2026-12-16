@@ -1,23 +1,23 @@
 import AppKit
-import Carbon
 import Combine
-import SwiftUI
-import UniformTypeIdentifiers
 import VeilCore
 
+/// The background app. It has no windows and no menu bar icon: everything is
+/// configured with the `veil` command, which talks to it through shared
+/// preferences and distributed notifications. The only things it draws are
+/// the decrypted cards over Slack and the secure message box.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keyring = Keyring()
     private lazy var store = ChannelStore(keyring: keyring)
-    private let model = AppModel()
     private let overlay = OverlayController()
     private var monitor: SlackMonitor!
     private var composer: ComposerController!
-    private var statusItem: NSStatusItem!
-    private var settingsWindow: NSWindow?
+    private var settings = Settings.load()
     private var latestSnapshot = SlackSnapshot()
     private var permissionTimer: Timer?
     private var monitorRunning = false
+    private var systemEventsObserved = false
     private var subscriptions = Set<AnyCancellable>()
     private var eventMonitors: [Any] = []
 
@@ -26,35 +26,167 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.handle(snapshot)
         }
         composer = ComposerController(store: store, monitor: monitor,
-                                      currentSnapshot: { [weak self] in self?.latestSnapshot ?? SlackSnapshot() },
-                                      openSettings: { [weak self] in self?.showSettings(.channels) })
+                                      currentSnapshot: { [weak self] in self?.latestSnapshot ?? SlackSnapshot() })
 
-        overlay.appearance = model.overlayTheme.appearance
-        model.$overlayTheme.dropFirst().sink { [weak self] theme in
-            self?.overlay.appearance = theme.appearance
-        }.store(in: &subscriptions)
-        model.$paused.dropFirst().removeDuplicates().sink { [weak self] paused in
-            self?.applyPause(paused)
-        }.store(in: &subscriptions)
         store.$channels.dropFirst().sink { [weak self] _ in
             self?.monitor.rescanSoon()
         }.store(in: &subscriptions)
 
-        setUpStatusItem()
-        observeSystemEvents()
-        HotKeys.shared.register(keyCode: kVK_ANSI_E, modifiers: cmdKey | optionKey) { [weak self] in
-            self?.composer.toggle()
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(forName: ChannelStore.changedNotification, object: nil, queue: .main) { [weak self] note in
+            let sender = note.object as? String
+            MainActor.assumeIsolated {
+                guard let self, sender != String(ProcessInfo.processInfo.processIdentifier) else { return }
+                self.store.reload()
+            }
         }
-        HotKeys.shared.register(keyCode: kVK_ANSI_P, modifiers: cmdKey | optionKey) { [weak self] in
-            self?.model.paused.toggle()
+        center.addObserver(forName: Shared.Note.configChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applySettings() }
+        }
+        center.addObserver(forName: Shared.Note.diagnoseRequest, object: nil, queue: .main) { [weak self] note in
+            let path = note.userInfo?["path"] as? String
+            MainActor.assumeIsolated { self?.writeDiagnostics(to: path) }
         }
 
-        startWhenTrusted(prompt: true)
+        applySettings()
+        startWhenTrusted()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        composer.close()
+        monitor.stop()
+        UserDefaults.standard.set(false, forKey: Shared.peekingKey)
+    }
+
+    // MARK: - Settings (from `veil config`, `veil pause`, `veil resume`)
+
+    private func applySettings() {
+        UserDefaults.standard.synchronize()
+        settings = Settings.load()
+        overlay.appearance = switch settings[.theme] {
+        case "light": NSAppearance(named: .aqua)
+        case "dark": NSAppearance(named: .darkAqua)
+        default: nil
+        }
+        setPaused(settings.paused)
+        registerHotkeys()
+    }
+
+    private func registerHotkeys() {
+        HotKeys.shared.unregisterAll()
+        overlay.isPeeking = false
+        var report: [String: String] = [:]
+
+        func register(_ key: ConfigKey, onPress: @escaping () -> Void, onRelease: (() -> Void)? = nil) {
+            // "<result>|<shortcut>", so `veil config set` can tell this
+            // registration from the one before it.
+            let value = settings[key]
+            guard let hotkey = settings.hotkey(key) else { report[key.rawValue] = "off|off"; return }
+            do {
+                try HotKeys.shared.register(hotkey, onPress: onPress, onRelease: onRelease)
+                report[key.rawValue] = "ok|\(value)"
+            } catch {
+                report[key.rawValue] = "\(error)|\(value)"
+            }
+        }
+
+        register(.composeHotkey) { [weak self] in self?.composer.toggle() }
+        register(.pauseHotkey) { [weak self] in self?.togglePauseFromHotkey() }
+        if settings[.peekMode] == "toggle" {
+            register(.peekHotkey) { [weak self] in
+                guard let self else { return }
+                self.overlay.isPeeking.toggle()
+            }
+        } else {
+            register(.peekHotkey, onPress: { [weak self] in self?.overlay.isPeeking = true },
+                     onRelease: { [weak self] in self?.overlay.isPeeking = false })
+        }
+        UserDefaults.standard.set(report, forKey: Shared.Status.hotkeys)
+    }
+
+    private func togglePauseFromHotkey() {
+        let paused = !settings.paused
+        settings.paused = paused
+        UserDefaults.standard.set(paused, forKey: Shared.pausedKey)
+        setPaused(paused)
+    }
+
+    private func setPaused(_ paused: Bool) {
+        overlay.isPaused = paused
+        if paused {
+            if monitorRunning {
+                monitorRunning = false
+                monitor.stop()
+            }
+            composer.close()
+        } else {
+            startMonitor()
+        }
+    }
+
+    // MARK: - Permission
+
+    /// Without Accessibility access Veil can't read Slack. macOS shows its own
+    /// prompt once; `veil status` and the installer tell the user what to do.
+    private func startWhenTrusted() {
+        if AX.isTrusted(prompt: true) {
+            permissionGranted()
+            return
+        }
+        UserDefaults.standard.set(false, forKey: Shared.Status.accessibilityGranted)
+        permissionTimer?.invalidate()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                if AX.isTrusted(prompt: false) {
+                    timer.invalidate()
+                    self?.permissionGranted()
+                }
+            }
+        }
+    }
+
+    private func permissionGranted() {
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+        UserDefaults.standard.set(true, forKey: Shared.Status.accessibilityGranted)
+        observeSystemEvents()
+        if !settings.paused { startMonitor() }
+    }
+
+    private func startMonitor() {
+        guard !monitorRunning, AX.isTrusted(prompt: false) else { return }
+        monitorRunning = true
+        monitor.start()
+    }
+
+    // MARK: - Snapshots
+
+    private func handle(_ snapshot: SlackSnapshot) {
+        latestSnapshot = snapshot
+        overlay.apply(snapshot)
+    }
+
+    // MARK: - Diagnostics (`veil diagnose`)
+
+    private func writeDiagnostics(to path: String?) {
+        guard let path else { return }
+        guard let slack = monitor.currentSlack()?.app ?? SlackApp.find() else {
+            Shared.post(Shared.Note.diagnoseDone, ["path": path, "error": "Slack isn't running."])
+            return
+        }
+        Task.detached {
+            let text = AXDump.dump(slack: slack)
+            var failure = ""
+            do { try text.write(toFile: path, atomically: true, encoding: .utf8) } catch { failure = "\(error)" }
+            Shared.post(Shared.Note.diagnoseDone, ["path": path, "error": failure])
+        }
     }
 
     // MARK: - Reacting instantly to app, Space and input changes
 
     private func observeSystemEvents() {
+        guard !systemEventsObserved else { return }
+        systemEventsObserved = true
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -81,23 +213,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        // Global monitors see input meant for other apps (needs Accessibility).
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+        // Global monitors see input meant for other apps (needs Accessibility,
+        // which is why they are added only once it is granted).
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated {
-                // NSEvent.mouseLocation is Cocoa (bottom-left); convert to AX (top-left).
-                let cocoa = NSEvent.mouseLocation
-                let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-                self?.overlay.mouseDown(atAX: CGPoint(x: cocoa.x, y: primaryHeight - cocoa.y))
+                self?.overlay.mouseDown(atAX: Self.pointerInAXCoordinates())
                 self?.monitor.kick()
             }
         }) { eventMonitors.append(m) }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
             MainActor.assumeIsolated {
-                let cocoa = NSEvent.mouseLocation
-                let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
                 self?.overlay.scrolled(deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
                                        phase: event.phase.rawValue, momentumPhase: event.momentumPhase.rawValue,
-                                       atAX: CGPoint(x: cocoa.x, y: primaryHeight - cocoa.y))
+                                       atAX: Self.pointerInAXCoordinates())
                 self?.monitor.kick()
             }
         }) { eventMonitors.append(m) }
@@ -111,179 +239,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }) { eventMonitors.append(m) }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        composer.close()
-        monitor.stop()
-    }
-
-    // MARK: - Permission
-
-    private func startWhenTrusted(prompt: Bool) {
-        if AX.isTrusted(prompt: prompt) {
-            permissionGranted()
-            return
-        }
-        model.accessibilityGranted = false
-        showSettings(.general)
-        permissionTimer?.invalidate()
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                if AX.isTrusted(prompt: false) {
-                    timer.invalidate()
-                    self?.permissionGranted()
-                }
-            }
-        }
-    }
-
-    private func permissionGranted() {
-        permissionTimer?.invalidate()
-        permissionTimer = nil
-        model.accessibilityGranted = true
-        if !model.paused { startMonitor() }
-        if store.channels.isEmpty { showSettings(.channels) }
-    }
-
-    private func startMonitor() {
-        guard !monitorRunning, model.accessibilityGranted else { return }
-        monitorRunning = true
-        monitor.start()
-    }
-
-    private func applyPause(_ paused: Bool) {
-        overlay.isPaused = paused
-        if paused {
-            monitorRunning = false
-            monitor.stop()
-        } else {
-            startMonitor()
-        }
-        updateStatusIcon(paused: paused)
-    }
-
-    // MARK: - Snapshots
-
-    private func handle(_ snapshot: SlackSnapshot) {
-        latestSnapshot = snapshot
-        overlay.apply(snapshot)
-        model.update(from: snapshot)
-    }
-
-    // MARK: - Menu bar
-
-    private func setUpStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
-        updateStatusIcon(paused: model.paused)
-    }
-
-    /// `paused` is passed in because @Published sinks run before the property changes.
-    private func updateStatusIcon(paused: Bool) {
-        let name = paused ? "lock.slash" : "lock.shield"
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Veil")
-        image?.isTemplate = true
-        statusItem?.button?.image = image
-    }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-
-        let status = NSMenuItem(title: statusLine(), action: nil, keyEquivalent: "")
-        status.isEnabled = false
-        menu.addItem(status)
-        menu.addItem(.separator())
-
-        let compose = NSMenuItem(title: "Write Secure Message…", action: #selector(composeMessage), keyEquivalent: "e")
-        compose.keyEquivalentModifierMask = [.command, .option]
-        compose.target = self
-        menu.addItem(compose)
-
-        let pause = NSMenuItem(title: model.paused ? "Resume Overlay" : "Pause Overlay",
-                               action: #selector(togglePause), keyEquivalent: "p")
-        pause.keyEquivalentModifierMask = [.command, .option]
-        pause.target = self
-        menu.addItem(pause)
-
-        menu.addItem(.separator())
-        let channels = NSMenuItem(title: "Protected Channels…", action: #selector(openChannels), keyEquivalent: "")
-        channels.target = self
-        menu.addItem(channels)
-        let settings = NSMenuItem(title: "Settings…", action: #selector(openGeneral), keyEquivalent: ",")
-        settings.target = self
-        menu.addItem(settings)
-
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Veil", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-    }
-
-    private func statusLine() -> String {
-        if !model.accessibilityGranted { return "Needs Accessibility access" }
-        if model.paused { return "Paused" }
-        guard latestSnapshot.slackRunning else { return "Waiting for Slack" }
-        guard let location = latestSnapshot.location else { return "Watching Slack" }
-        let protected = store.channel(matching: location) != nil
-        return protected ? "🔒 \(location.channel) is protected" : "\(location.channel) is not protected"
-    }
-
-    @objc private func composeMessage() { composer.show() }
-    @objc private func togglePause() { model.paused.toggle() }
-    @objc private func openChannels() { showSettings(.channels) }
-    @objc private func openGeneral() { showSettings(.general) }
-
-    // MARK: - Settings window
-
-    private func showSettings(_ tab: SettingsTab) {
-        model.settingsTab = tab
-        if settingsWindow == nil {
-            let actions = SettingsActions(
-                openAccessibilitySettings: {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
-                },
-                recheckPermission: { [weak self] in self?.startWhenTrusted(prompt: true) },
-                saveDiagnostics: { [weak self] in self?.saveDiagnostics() })
-            let view = SettingsView(model: model, store: store, actions: actions)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500),
-                                  styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            window.title = "Veil"
-            window.contentView = NSHostingView(rootView: view)
-            window.isReleasedWhenClosed = false
-            window.center()
-            settingsWindow = window
-        }
-        NSApp.activate()
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        // macOS may refuse to activate a menu bar app while another app is in
-        // front, which would leave this window behind Slack.
-        settingsWindow?.orderFrontRegardless()
-    }
-
-    /// Opening Veil again (Finder, Spotlight, `open`) shows the settings window,
-    /// in case the menu bar icon is hidden by the notch or a menu bar manager.
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showSettings(model.settingsTab)
-        return false
-    }
-
-    private func saveDiagnostics() {
-        guard let slack = monitor.currentSlack()?.app ?? SlackApp.find() else {
-            let alert = NSAlert()
-            alert.messageText = "Slack isn't running"
-            alert.informativeText = "Open Slack on a channel with encrypted messages, then try again."
-            alert.runModal()
-            return
-        }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "veil-ax-dump.txt"
-        panel.allowedContentTypes = [.plainText]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task.detached {
-            let text = AXDump.dump(slack: slack)
-            try? text.write(to: url, atomically: true, encoding: .utf8)
-            await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        }
+    /// NSEvent.mouseLocation is Cocoa (bottom-left origin); AX is top-left.
+    private static func pointerInAXCoordinates() -> CGPoint {
+        let cocoa = NSEvent.mouseLocation
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        return CGPoint(x: cocoa.x, y: primaryHeight - cocoa.y)
     }
 }

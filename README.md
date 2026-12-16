@@ -1,100 +1,196 @@
 # Veil: encrypted Slack channels on macOS
 
-Veil is a menu bar app for macOS. In the Slack channels you choose, messages are posted as ciphertext. On a Mac that has Veil and the channel's key, Veil draws the decrypted text on top of the ciphertext in the Slack window.
+Veil keeps sensitive Slack channels readable only by the people who should read them.
 
-Slack's servers, search, exports, integrations and admins only ever see ciphertext. So does anyone using Slack on the web or on a phone, and anyone without the key.
-
-```
-You type in Veil ──encrypt──► Slack stores  ⟦SV1|c43d99f8|ZGVm…⟧ ──► Veil on a teammate's Mac
-                                                                     draws "hi I am Mahil" over it
-```
-
-## How it works
-
-| Piece | How |
-|---|---|
-| Read the ciphertext | macOS Accessibility API. Setting `AXManualAccessibility` makes Slack's Electron app expose its message list. Each text node's `AXValue` is the exact text, so there's no OCR. |
-| Show the plaintext | A transparent, click-through `NSPanel` over the Slack window, with one opaque card per encrypted message. Cards follow scrolling at about 30 fps and step aside when a Slack popup covers a message. |
-| Keep it off screen shares | Overlay windows use `sharingType = .none`. Screenshots and screen sharing capture the ciphertext underneath. |
-| Send | Press **⌥⌘E** to open Veil's own "Secure message" box. Veil encrypts the text, pastes the ciphertext into Slack's message box and presses Return. Plaintext is never typed into Slack, because Slack syncs unsent drafts to its servers. |
-| Keystroke privacy | Secure Event Input is on while the Veil box has focus, so other apps can't log the keystrokes. |
-| Crypto | AES-256-GCM (CryptoKit), one key per channel, kept in the Keychain. See [docs/PROTOCOL.md](docs/PROTOCOL.md). |
-| Sharing a key | The creator copies an **invite code** and gives it to teammates privately (never through Slack). Teammates paste it in **Add Channel › Join**. |
-
-## Layout
+Messages you send in a protected channel are posted **encrypted**. On a Mac with Veil and the channel's key, Veil draws the real text on top of the encrypted text, right inside the Slack app. Everyone and everything else sees only gibberish:
+- Slack's servers, search, exports and admins;
+- integrations and bots;
+- Slack on the web or on phones;
+- anyone without the key.
 
 ```
-Sources/VeilCore/      crypto, wire format, invite codes, Slack title parsing (unit-tested)
-Sources/Veil/
-  App/                 main, AppDelegate (menu bar, hot keys, wiring), ChannelStore, AppModel
-  Slack/               SlackApp (process/window), MessageScanner (AX tree walk),
-                       SlackMonitor (scan + refresh loops), AXDump (diagnostics)
-  Overlay/             OverlayController (transparent panel), CardView
-  Composer/            Secure message panel, SlackSender (paste + send)
-  Settings/            SwiftUI settings: channels, invites, permission, status
-  Support/             AX helpers, Keychain, Carbon hot keys
-Tests/VeilCoreTests/   round trip, tamper, wrong key, parsing, Python cross-check vectors
-tools/veil_ref.py      independent reference implementation
+You press ⌥⌘E and type "hi I am Mahil"
+        │ Veil encrypts it on your Mac
+        ▼
+Slack stores   ⟦SV1|c43d99f8|ZGVmZ2hpamtsbW5v…⟧
+        │
+        ▼
+A teammate's Mac with Veil and the key sees   🔒 hi I am Mahil
 ```
 
-## Build and run
+Veil has **no windows and no menu bar icon**. You set it up with one install command and manage it with the `veil` command.
 
-You need macOS 14 or later and Xcode 15.4 or later. Command Line Tools alone don't include XCTest.
+---
+
+## Install
+
+You need macOS 14 or later and the Slack desktop app. Paste this into Terminal:
 
 ```bash
-swift test                      # core crypto and parsing tests
-scripts/build-app.sh            # creates build/Veil.app
-open build/Veil.app
+curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash
 ```
 
-**Keep the Accessibility permission across rebuilds.** An ad-hoc signed app counts as a new app on every build, so macOS forgets the permission each time. To avoid that, create a self-signed certificate once:
+The installer:
+1. downloads Veil and checks its signature;
+2. installs it to `/Applications`;
+3. adds the `veil` command;
+4. sets Veil to start at login and starts it now;
+5. opens **System Settings › Privacy & Security › Accessibility**. Turn on **Veil** there; the installer waits until you do. Veil needs this to read the encrypted text in Slack's window and to type into Slack;
+6. asks for an **invite code**. Paste the one a teammate gave you, or press Return to skip.
 
-1. Open Keychain Access › Certificate Assistant › Create a Certificate.
-2. Name it `Veil Dev`, choose Self Signed Root and type Code Signing.
-3. Build with it:
+When it finishes, `veil doctor` checks that everything works.
+
+---
+
+## Setting up a channel
+
+**Start protecting a channel** (one person does this):
 
 ```bash
-SIGN_IDENTITY="Veil Dev" scripts/build-app.sh
+veil create finance-core --workspace Acme
 ```
 
-You can also open `Package.swift` in Xcode to edit and debug (scheme **Veil**).
+This prints an **invite code** (`veil1.…`). Give it to each person who should read the channel.
 
-## First run
+> ⚠️ **The invite code is the key.** Anyone who has it can read the channel. Share it **in person, through a password manager or through an end-to-end encrypted messenger**, never in Slack, email or a ticket.
 
-1. Veil asks for **Accessibility** access. Turn it on in System Settings › Privacy & Security › Accessibility.
-2. Under **Channels**, add a channel:
-   - **Create a new key**, then share the invite code privately; or
-   - **Join with invite code** from a teammate.
-   The workspace and channel names must match the Slack window title, for example `finance-core (Channel) - Acme - Slack`.
-3. In Slack, open the channel and press **⌥⌘E**, type, and press Return.
+**Join a channel** (everyone else):
 
-| Shortcut | Action |
+```bash
+veil join
+```
+
+Paste the invite code when asked. Typing is hidden and nothing goes into your shell history.
+
+The channel and workspace names must match what Slack shows in its window title, e.g. `finance-core (Channel) - Acme - Slack`. Leave out `--workspace` to match the channel in any workspace.
+
+---
+
+## Daily use
+
+| Shortcut | What it does |
 |---|---|
-| ⌥⌘E | Write a secure message |
-| ⌥⌘P | Pause or resume the overlay |
+| **⌥⌘E** | Opens a small box. Type your message and press Return. Veil encrypts it and posts it in the Slack channel you have open. |
+| **⌥⌘O** (hold) | Shows the original encrypted text instead of Veil's cards, while you hold it. |
+| **⌥⌘P** | Pauses or resumes Veil. |
 
-## Spike checklist (needs a real Mac and Slack)
+All three shortcuts can be changed, for example:
 
-These parts depend on how Slack's UI behaves, so they must be checked by hand:
+```bash
+veil config set compose-hotkey cmd+shift+e
+veil config set peek-hotkey ctrl+option+space
+veil config set peek-mode toggle      # press once to show the original text, again to hide it
+veil config set pause-hotkey off
+```
 
-- [ ] Cards line up with the encrypted messages (Retina and non-Retina, external displays).
-- [ ] Scrolling: cards follow without visible lag.
-- [ ] Window move, resize and full screen.
-- [ ] Another app's window partly over Slack covers the cards correctly. This relies on `order(.above, relativeTo: slackWindowNumber)`.
-- [ ] Emoji picker, message hover menu and profile cards over a message hide that card.
-- [ ] Threads pane: messages in threads are decrypted.
-- [ ] Channel detection from the window title matches your Slack version's format.
-- [ ] Sending: paste lands in Slack's box and Return sends it, including with the "⌘Return to send" Slack setting.
-- [ ] Screen share or screenshot shows ciphertext, not the cards.
-- [ ] CPU use while idle and while scrolling.
+Other settings:
 
-If something is off, use **Settings › General › Save Slack Structure Report…**. It saves the shape of Slack's accessibility tree with all message text redacted. The window title is kept because it shows the channel name. That file is what's needed to tune the scanner.
+```bash
+veil config                           # show every setting and its default
+veil config set theme dark            # card colours: system, light or dark
+veil config set autostart off         # don't start at login
+veil config reset                     # back to the defaults
+```
 
-## Known limitations
+Changes apply immediately; there's no need to restart.
 
-- **Readers need Veil on a Mac with the Slack desktop app.** Web and mobile show ciphertext.
-- **Slack features that read message text don't work** for encrypted messages: search, link previews, @mentions and notifications previews.
-- **Text only for now.** Files and images aren't encrypted.
-- **Revoking access means rotating the key.** Create a new key and re-invite the people who should keep access. Old messages stay readable only to holders of the old key.
-- **A brief flash of ciphertext** can appear when a message first scrolls into view, before the next scan (about 350 ms).
-- **No protection from a compromised Mac.** Anyone with Veil, the key and access to the Mac can read messages.
+**Writing messages:**
+- **Always use ⌥⌘E for protected channels.** If you type in Slack's own message box, Slack receives and saves your text, including drafts, before you send.
+- Return sends; Shift-Return starts a new line; Esc closes the box.
+- If Slack is showing a different channel than the key you picked, the box warns you.
+
+**What you'll see:**
+- Each encrypted message gets a card on top of it: green **🔒 text** when Veil can decrypt it, orange when you don't have that channel's key, red when the message was damaged or altered.
+- While you scroll, the cards hide and come back as soon as Slack has settled.
+- Screenshots, screen recordings and screen sharing show the encrypted text, not the cards.
+
+---
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `veil join` | Add a channel from an invite code (asked for, hidden) |
+| `veil create <channel> [--workspace <name>]` | Make a key for a channel and print its invite code |
+| `veil invite <channel>` | Print a channel's invite code again |
+| `veil list` | List protected channels |
+| `veil remove <channel>` | Remove a channel and delete its key from this Mac |
+| `veil config` / `config set` / `config reset` | Show or change settings |
+| `veil start` / `stop` / `restart` | Run or quit the background app |
+| `veil pause` / `resume` | Stop or restart decrypting on screen |
+| `veil status` | Quick overview |
+| `veil doctor` | Check everything and explain how to fix problems |
+| `veil permissions` | Open the Accessibility settings page |
+| `veil diagnose` | Save Slack's window structure (no message text) to send to the maintainers |
+| `veil update` | Install the latest version |
+| `veil uninstall [--delete-keys]` | Remove Veil |
+
+Details and examples: [docs/CLI.md](docs/CLI.md).
+
+---
+
+## Removing someone's access
+
+There's no way to take a key back from someone who already has it. To remove someone:
+
+1. `veil remove <channel>`, then `veil create <channel>` to make a new key.
+2. Send the new invite code to everyone who should keep access. They run `veil join`.
+
+Messages sent with the old key stay readable only to people who still have the old key.
+
+---
+
+## Troubleshooting
+
+Start with:
+
+```bash
+veil doctor
+```
+
+| Problem | Fix |
+|---|---|
+| Cards don't appear | `veil doctor`. Usually Accessibility is off (`veil permissions`), Veil is paused (`veil resume`), or the channel name doesn't match Slack's title (`veil list`, then `veil remove` and `veil join` again). |
+| Orange "you don't have key …" | You haven't joined that channel, or it was given a new key. Ask for the current invite code and run `veil join`. |
+| A shortcut does nothing | Another app uses that combination. `veil doctor` shows which shortcut failed; pick another with `veil config set …`. |
+| `veil: command not found` | Open a new Terminal window. If it still fails, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`. |
+| After a Slack update cards stopped working | Run `veil diagnose` and send the file it saves (it contains no message text). |
+
+---
+
+## Uninstall
+
+```bash
+veil uninstall                # keeps channel keys in your Keychain, in case you reinstall
+veil uninstall --delete-keys  # also deletes every channel key from this Mac
+```
+
+---
+
+## Limits
+
+- Readers need **Veil on a Mac** with the **Slack desktop app**. Slack on the web, Windows or phones shows only the encrypted text.
+- Slack can't search, preview links in, or notify with the content of encrypted messages. Notifications show the encrypted text.
+- **Text only:** files and images aren't encrypted.
+- Veil can't protect a Mac that's already compromised: anyone who controls the Mac, and has the key, can read the messages.
+
+---
+
+## For developers
+
+- [docs/PROTOCOL.md](docs/PROTOCOL.md): the message format and cryptography (AES-256-GCM, CryptoKit).
+- [docs/RELEASING.md](docs/RELEASING.md): building, signing and publishing a release.
+
+Build and run from source. Requires Xcode 15.4 or later.
+
+```bash
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+```
+
+```bash
+scripts/build-app.sh && open build/Veil.app
+```
+
+The build is a Swift package with two targets:
+- `Sources/VeilCore`: crypto, message format, invite codes, settings and shortcut parsing. Unit-tested, and cross-checked against `tools/veil_ref.py`, an independent Python implementation.
+- `Sources/Veil`: the background app and the `veil` command, which are one binary.
