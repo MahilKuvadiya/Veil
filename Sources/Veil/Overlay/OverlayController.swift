@@ -24,6 +24,17 @@ final class OverlayController {
     private var lastOrderedWindowID: CGWindowID?
     private var lastReorder = Date.distantPast
 
+    // Scroll prediction. Slack reports new positions 40-90 ms after the page
+    // has scrolled, so cards would trail the text. Instead, each scroll event
+    // moves the cards by its delta at once (`pendingScroll`), and the offset is
+    // drained as Slack's positions catch up.
+    private var pendingScroll: CGFloat = 0
+    private var lastScrollEvent = Date.distantPast
+    private var lastAXMove = Date.distantPast
+    private var scrollPointerX: CGFloat = 0
+    private var lastCardY: [String: CGFloat] = [:]
+    private var settleScheduled = false
+
     /// Set while something suggests the user is leaving Slack (⌘ held, a click
     /// outside Slack). Keeps the panel at normal level.
     private var leaving = false
@@ -54,6 +65,11 @@ final class OverlayController {
         // sharing: capture sees only the ciphertext underneath. Best effort:
         // some newer capture paths in macOS may not honour it.
         panel.sharingType = .none
+        // Developer aid: `defaults write app.veil.mac debugAllowCapture -bool YES`
+        // lets screenshots include the cards, to check alignment. Off by default.
+        if UserDefaults.standard.bool(forKey: "debugAllowCapture") {
+            panel.sharingType = .readOnly
+        }
         root.wantsLayer = true
         panel.contentView = root
     }
@@ -72,11 +88,90 @@ final class OverlayController {
         let target = Geometry.cocoaRect(fromAX: windowFrame)
         if panel.frame != target { panel.setFrame(target, display: false) }
 
+        drainScrollPrediction(with: snapshot.cards)
+        relayout()
+        order(windowID: windowID, force: false)
+    }
+
+    private func relayout() {
+        guard let windowFrame = snapshot.windowFrame else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layoutCards(snapshot.cards, windowOrigin: windowFrame.origin)
+        layoutCards(predicted(snapshot.cards), windowOrigin: windowFrame.origin)
         CATransaction.commit()
-        order(windowID: windowID, force: false)
+    }
+
+    // MARK: - Scroll prediction
+
+    /// A scroll event anywhere on screen (global monitor), in AX coordinates.
+    /// `deltaY` is NSEvent.scrollingDeltaY: positive moves content down.
+    func scrolled(deltaY: CGFloat, precise: Bool, atAX point: CGPoint) {
+        // Mouse wheels scroll by lines with an animation of Slack's own, which
+        // can't be predicted from the event; those fall back to positions.
+        guard precise, deltaY != 0, !snapshot.cards.isEmpty, !isPaused,
+              let window = snapshot.windowFrame, window.contains(point) else { return }
+        pendingScroll = max(-window.height, min(window.height, pendingScroll + deltaY))
+        lastScrollEvent = Date()
+        scrollPointerX = point.x
+        relayout()
+        scheduleSettleCheck()
+    }
+
+    /// Cards under the pointer's column get the predicted offset; a scroll in
+    /// the thread pane does not move cards in the channel pane, and vice versa.
+    private func predicted(_ models: [CardModel]) -> [CardModel] {
+        guard pendingScroll != 0 else { return models }
+        return models.map { model in
+            guard scrollPointerX >= model.frame.minX - 80, scrollPointerX <= model.frame.maxX + 40 else { return model }
+            var moved = model
+            moved.frame = model.frame.offsetBy(dx: 0, dy: pendingScroll)
+            return moved
+        }
+    }
+
+    /// Slack's positions moved by `d`: that much of the predicted offset is
+    /// now real, so take it off the prediction.
+    private func drainScrollPrediction(with models: [CardModel]) {
+        var deltas: [CGFloat] = []
+        for model in models {
+            if let old = lastCardY[model.id] {
+                let d = model.frame.minY - old
+                if abs(d) > 0.25 { deltas.append(d) }
+            }
+        }
+        lastCardY = Dictionary(models.map { ($0.id, $0.frame.minY) }, uniquingKeysWith: { a, _ in a })
+        guard !deltas.isEmpty else { return }
+        lastAXMove = Date()
+        let d = deltas.sorted()[deltas.count / 2]
+        guard pendingScroll != 0 else { return }
+        if (d > 0) == (pendingScroll > 0) {
+            let remaining = pendingScroll - d
+            pendingScroll = (remaining > 0) == (pendingScroll > 0) ? remaining : 0
+        } else {
+            // Slack moved the other way (a jump, a new message): trust Slack.
+            pendingScroll = 0
+        }
+    }
+
+    /// Once scrolling has stopped and Slack's positions have settled, drop any
+    /// leftover prediction (e.g. a scroll past the end of the list).
+    private func scheduleSettleCheck() {
+        guard !settleScheduled else { return }
+        settleScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.settleScheduled = false
+                guard self.pendingScroll != 0 else { return }
+                let now = Date()
+                if now.timeIntervalSince(self.lastScrollEvent) > 0.25, now.timeIntervalSince(self.lastAXMove) > 0.1 {
+                    self.pendingScroll = 0
+                    self.relayout()
+                } else {
+                    self.scheduleSettleCheck()
+                }
+            }
+        }
     }
 
     // MARK: - Events (called synchronously from AppDelegate's event monitors)

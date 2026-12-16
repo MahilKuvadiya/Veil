@@ -91,7 +91,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.monitor.kick()
             }
         }) { eventMonitors.append(m) }
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel, .leftMouseUp, .leftMouseDragged], handler: { [weak self] _ in
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                let cocoa = NSEvent.mouseLocation
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+                self?.overlay.scrolled(deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+                                       atAX: CGPoint(x: cocoa.x, y: primaryHeight - cocoa.y))
+                self?.monitor.kick()
+            }
+        }) { eventMonitors.append(m) }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp, .leftMouseDragged], handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.monitor.kick() }
         }) { eventMonitors.append(m) }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] event in
