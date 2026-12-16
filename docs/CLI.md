@@ -49,7 +49,7 @@ Prints the two lines to send a teammate again. With `--raw`, it prints only the 
 
 ```console
 finance-team  c43d99f8
-board         72018193
+board         5e1a07b2
 ```
 
 Every encrypted message carries its key ID, and orange "you don't have key …" cards show it. Compare IDs to check that people have the same key.
