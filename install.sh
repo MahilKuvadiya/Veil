@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Veil installer, served publicly from the distribution bucket:
+# Veil installer, served from the public GitHub repo:
 #
-#   curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash
 #
 # Install and add a key in one go (the line `veil create` prints):
 #
-#   curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.…
+#   curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash -s -- --join veil1.…
 #
-# Downloads Veil.zip, checks its SHA-256 and its signing certificate, installs
+# Downloads Veil.zip from the repo's GitHub Releases, checks its SHA-256 and
+# its signing certificate, installs
 # Veil.app and the `veil` command. Contains no secrets.
 #
 # Options (after `bash -s --`):
@@ -16,11 +17,16 @@
 #   --skip-join      don't ask for an invite code
 #   --no-autostart   don't start Veil at login
 #   --zip <path>     install from a local Veil.zip instead of downloading
-# Environment: VEIL_DIST_BASE (bucket URL), VEIL_VERSION (latest or vX.Y.Z).
+# Environment: VEIL_REPO (owner/repo with the releases), VEIL_VERSION (latest or vX.Y.Z).
 set -euo pipefail
 
-DIST_BASE="${VEIL_DIST_BASE:-https://storage.googleapis.com/veil-dist}"
+REPO="${VEIL_REPO:-MahilKuvadiya/Veil}"
 VERSION_SEL="${VEIL_VERSION:-latest}"
+if [[ "$VERSION_SEL" == "latest" ]]; then
+  DOWNLOADS="https://github.com/$REPO/releases/latest/download"
+else
+  DOWNLOADS="https://github.com/$REPO/releases/download/$VERSION_SEL"
+fi
 # Releases are signed with this certificate. A Veil.app signed by anything
 # else is refused, so a tampered download can't be installed.
 CERT_SHA1="c1f31d05a56be030e8e11c8ebed44d7afaa521ad"
@@ -60,9 +66,9 @@ if [[ -n "$LOCAL_ZIP" ]]; then
   cp "$LOCAL_ZIP" "$WORK/Veil.zip"
   ok "Using $LOCAL_ZIP"
 else
-  curl -fsSL --retry 3 -o "$WORK/Veil.zip" "$DIST_BASE/$VERSION_SEL/Veil.zip" \
-    || fail "Couldn't download $DIST_BASE/$VERSION_SEL/Veil.zip"
-  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$DIST_BASE/$VERSION_SEL/SHA256SUMS" \
+  curl -fsSL --retry 3 -o "$WORK/Veil.zip" "$DOWNLOADS/Veil.zip" \
+    || fail "Couldn't download $DOWNLOADS/Veil.zip"
+  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$DOWNLOADS/SHA256SUMS" \
     || fail "Couldn't download the checksum file"
   # Check the checksum before doing anything with the file.
   expected="$(awk '$2 == "Veil.zip" || $2 == "*Veil.zip" {print $1}' "$WORK/SHA256SUMS" | head -n1)"

@@ -1,24 +1,23 @@
 #!/usr/bin/env bash
-# Builds a release and (with --publish) uploads it to the public bucket that
-# the one-line installer reads:
+# Builds a release and (with --publish) creates a GitHub Release, which the
+# one-line installer downloads from:
 #
-#   gs://$BUCKET/install.sh            the installer   (curl … | bash)
-#   gs://$BUCKET/VERSION               the latest version number
-#   gs://$BUCKET/latest/Veil.zip       the latest build
-#   gs://$BUCKET/latest/SHA256SUMS
-#   gs://$BUCKET/v<X.Y.Z>/…            every version, kept for rollback
+#   install.sh                       on the repo's main branch (raw.githubusercontent.com)
+#   release v<X.Y.Z> assets:         Veil.zip, SHA256SUMS, VERSION
+#   …/releases/latest/download/…     always the newest release
 #
 #   scripts/release.sh 0.2.0             build and check into dist/
-#   scripts/release.sh 0.2.0 --publish   also upload (needs gcloud with write access)
+#   scripts/release.sh 0.2.0 --publish   also create the GitHub Release
 #
-# Veil.app is universal (Apple Silicon + Intel) and signed with the "Veil Dev"
-# certificate pinned in install.sh. See docs/RELEASING.md.
+# Publishing uses the gh account MahilKuvadiya explicitly; the active gh
+# account is not switched. See docs/RELEASING.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION="${1:?usage: scripts/release.sh <version> [--publish]}"
 PUBLISH="${2:-}"
-BUCKET="${VEIL_BUCKET:-veil-dist}"
+REPO="${VEIL_REPO:-MahilKuvadiya/Veil}"
+GH_USER="${VEIL_GH_USER:-MahilKuvadiya}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 1.2.3" >&2; exit 1; }
@@ -48,19 +47,30 @@ if [[ "$PUBLISH" != "--publish" ]]; then
   exit 0
 fi
 
-PUBLISHED="$(curl -fsS "https://storage.googleapis.com/$BUCKET/VERSION" 2>/dev/null || true)"
-if [[ -n "$PUBLISHED" && "$(printf '%s\n%s\n' "$PUBLISHED" "$VERSION" | sort -V | tail -1)" != "$VERSION" || "$PUBLISHED" == "$VERSION" ]]; then
+export GH_TOKEN
+GH_TOKEN="$(gh auth token --user "$GH_USER")"
+
+# The installer is served from main, so main must have this install.sh.
+REMOTE_INSTALLER="$(curl -fsSL "https://raw.githubusercontent.com/$REPO/main/install.sh" 2>/dev/null || true)"
+if [[ "$REMOTE_INSTALLER" != "$(cat install.sh)" ]]; then
+  echo "install.sh on $REPO main differs from this one. Push main first, then publish." >&2
+  exit 1
+fi
+
+PUBLISHED="$(curl -fsSL "https://github.com/$REPO/releases/latest/download/VERSION" 2>/dev/null || true)"
+if [[ -n "$PUBLISHED" ]] && [[ "$PUBLISHED" == "$VERSION" || "$(printf '%s\n%s\n' "$PUBLISHED" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]]; then
   echo "Version $VERSION isn't newer than the published $PUBLISHED." >&2
   exit 1
 fi
 
-SHORT="public, max-age=60"
-gcloud storage cp dist/Veil.zip dist/SHA256SUMS "gs://$BUCKET/v$VERSION/"
-gcloud storage cp dist/Veil.zip dist/SHA256SUMS "gs://$BUCKET/latest/" --cache-control="$SHORT"
-gcloud storage cp install.sh "gs://$BUCKET/install.sh" --cache-control="$SHORT"
-gcloud storage cp dist/VERSION "gs://$BUCKET/VERSION" --cache-control="$SHORT"
+gh release create "v$VERSION" dist/Veil.zip dist/SHA256SUMS dist/VERSION \
+  --repo "$REPO" --title "Veil $VERSION" --latest \
+  --notes "Install or update:
+
+\`\`\`bash
+curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash
+\`\`\`"
 
 echo
 echo "Published $VERSION. Check:"
-echo "  curl -s https://storage.googleapis.com/$BUCKET/VERSION"
-echo "  curl -fsSL https://storage.googleapis.com/$BUCKET/install.sh | bash"
+echo "  curl -fsSL https://github.com/$REPO/releases/latest/download/VERSION"

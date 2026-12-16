@@ -10,10 +10,10 @@ import VeilCore
 /// Read-only commands (list, status, config, doctor) never read keys,
 /// so they never cause a Keychain prompt.
 enum CLI {
-    /// Public distribution bucket: install.sh, VERSION, latest/ and v<X.Y.Z>/.
-    static let distBase = ProcessInfo.processInfo.environment["VEIL_DIST_BASE"]
-        ?? "https://storage.googleapis.com/veil-dist"
-    static var installURL: String { distBase + "/install.sh" }
+    /// The public GitHub repo: install.sh on main, Veil.zip, SHA256SUMS and
+    /// VERSION attached to each release.
+    static let repo = ProcessInfo.processInfo.environment["VEIL_REPO"] ?? "MahilKuvadiya/Veil"
+    static var installURL: String { "https://raw.githubusercontent.com/\(repo)/main/install.sh" }
 
     private static let commands: Set<String> = [
         "join", "create", "invite", "list", "rename", "remove",
@@ -551,9 +551,9 @@ enum CLI {
 
     // MARK: - Helpers
 
-    /// The published version (the bucket's VERSION file), or nil offline.
+    /// The newest released version (the latest GitHub Release's VERSION file), or nil offline.
     private static func latestVersion() -> String? {
-        guard let url = URL(string: distBase + "/VERSION"),
+        guard let url = URL(string: "https://github.com/\(repo)/releases/latest/download/VERSION"),
               let data = try? Data(contentsOf: url) else { return nil }
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text

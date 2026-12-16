@@ -15,7 +15,7 @@ Makes a new random 256-bit key and prints what to send teammates:
 
 ```text
 New to Veil (installs and adds the key):
-  curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
+  curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash -s -- --join veil1.XXXX
 
 Already has Veil:
   veil join veil1.XXXX
@@ -152,17 +152,17 @@ Asks the running app to save the structure of Slack's window, for fixing Veil af
 
 ```bash
 # install or reinstall
-curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash
 ```
 
 ```bash
 # install and add a key in one go
-curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
+curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash -s -- --join veil1.XXXX
 ```
 
 ```bash
 # other installer options: --skip-join, --no-autostart; pin a version with VEIL_VERSION=v0.2.0
-curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --skip-join --no-autostart
+curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash -s -- --skip-join --no-autostart
 ```
 
 ```bash

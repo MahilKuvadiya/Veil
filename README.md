@@ -29,7 +29,7 @@ Veil has **no windows and no menu bar icon**. You set it up with one install com
 You need macOS 14 or later (Apple Silicon or Intel) and the Slack desktop app. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash
 ```
 
 The installer:
@@ -57,7 +57,7 @@ It prints two ready-to-send lines. Send **one** of them to each person who shoul
 **People new to Veil:** this one command installs Veil and adds the key.
 
 ```bash
-curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
+curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash -s -- --join veil1.XXXX
 ```
 
 **People who already have Veil:**

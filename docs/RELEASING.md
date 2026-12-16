@@ -1,31 +1,19 @@
 # Releasing Veil
 
-Veil is distributed like claudex, from a public Google Cloud Storage bucket (default `veil-dist`):
+Veil is distributed from the public GitHub repo `MahilKuvadiya/Veil`, which needs no server or cloud account:
 
-| Object | Purpose |
+| What | Where |
 |---|---|
-| `install.sh` | The installer: `curl -fsSL https://storage.googleapis.com/veil-dist/install.sh \| bash` |
-| `VERSION` | The latest version number. `veil update` and `veil version` read it. |
-| `latest/Veil.zip`, `latest/SHA256SUMS` | What the installer downloads |
-| `v<X.Y.Z>/Veil.zip`, `v<X.Y.Z>/SHA256SUMS` | Every version, kept so you can roll back |
+| The installer | `install.sh` on the `main` branch, served at `https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh` |
+| The app | `Veil.zip`, `SHA256SUMS` and `VERSION` attached to each GitHub Release `v<X.Y.Z>` |
+| The newest version | `https://github.com/MahilKuvadiya/Veil/releases/latest/download/<file>`. The installer, `veil update` and `veil version` use this. |
 
 The installer checks the zip against `SHA256SUMS`, and refuses any `Veil.app` that isn't signed by the **Veil Dev** certificate.
 
-## One-time: the bucket
-
-With `gcloud` signed in to an account that can create buckets in your project:
-
-```bash
-gcloud storage buckets create gs://veil-dist --location=asia-south1 --uniform-bucket-level-access
-```
-
-```bash
-gcloud storage buckets add-iam-policy-binding gs://veil-dist --member=allUsers --role=roles/storage.objectViewer
-```
-
-The bucket only ever holds the signed app and the installer. Keys and invite codes never go there.
-
-To use another bucket name, set `VEIL_BUCKET` for `release.sh`. Also change `DIST_BASE` in `install.sh` and `distBase` in `Sources/Veil/App/CLI.swift`.
+**Notes:**
+- The repo must be **public**: GitHub serves raw files and release downloads to `curl` only for public repos.
+- To keep the source private, publish from a separate public repo that holds only `install.sh` and the releases. Set `VEIL_REPO=owner/repo` for `release.sh`, and change `REPO` in `install.sh` and `repo` in `Sources/Veil/App/CLI.swift`.
+- Keys and invite codes never go into the repo or a release.
 
 ## The signing certificate
 
@@ -67,32 +55,42 @@ scripts/release.sh 0.3.0
 bash install.sh --zip dist/Veil.zip --update && veil doctor
 ```
 
-3. Publish. This uploads `v0.3.0/`, then `latest/`, `install.sh` and `VERSION` (cached for 60 s). It refuses a version that isn't newer than the published one.
+3. Push `main`. The installer is served from it, and `release.sh` refuses to publish if `main`'s `install.sh` differs from yours.
+
+```bash
+git push origin main
+```
+
+4. Publish. This creates the GitHub Release `v0.3.0` with `Veil.zip`, `SHA256SUMS` and `VERSION`, marked latest. It uses the gh account `MahilKuvadiya` explicitly, and refuses a version that isn't newer than the published one.
 
 ```bash
 scripts/release.sh 0.3.0 --publish
 ```
 
-4. Check:
+5. Check:
 
 ```bash
-curl -s https://storage.googleapis.com/veil-dist/VERSION
+curl -fsSL https://github.com/MahilKuvadiya/Veil/releases/latest/download/VERSION
 ```
 
 Users get it with `veil update`, or by running the install command again.
 
 ## Rolling back
 
-Point `latest/` and `VERSION` back at an earlier version:
+Mark an earlier release as the latest again. Its download links then become the "latest" ones:
 
 ```bash
-PREV=0.2.0
+GH_TOKEN="$(gh auth token --user MahilKuvadiya)" gh release edit v0.2.0 --repo MahilKuvadiya/Veil --latest
 ```
 
-```bash
-gcloud storage cp "gs://veil-dist/v$PREV/*" gs://veil-dist/latest/ --cache-control="public, max-age=60"
-```
+Or delete the bad release:
 
 ```bash
-printf '%s' "$PREV" | gcloud storage cp - gs://veil-dist/VERSION --cache-control="public, max-age=60"
+GH_TOKEN="$(gh auth token --user MahilKuvadiya)" gh release delete v0.3.0 --repo MahilKuvadiya/Veil
+```
+
+People can also install a specific version:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | VEIL_VERSION=v0.2.0 bash
 ```
