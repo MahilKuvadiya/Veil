@@ -90,6 +90,12 @@ final class OverlayController {
 
         drainScrollPrediction(with: snapshot.cards)
         relayout()
+        if ScrollTrace.enabled {
+            let shown = predicted(snapshot.cards)
+            for (i, card) in snapshot.cards.enumerated() {
+                ScrollTrace.log(["A", ScrollTrace.now, i, card.frame.minY, card.frame.height, shown[i].frame.minY])
+            }
+        }
         order(windowID: windowID, force: false)
     }
 
@@ -105,7 +111,13 @@ final class OverlayController {
 
     /// A scroll event anywhere on screen (global monitor), in AX coordinates.
     /// `deltaY` is NSEvent.scrollingDeltaY: positive moves content down.
-    func scrolled(deltaY: CGFloat, precise: Bool, atAX point: CGPoint) {
+    /// Off by default until it is tuned against real trackpad traces.
+    private let predictionEnabled = UserDefaults.standard.bool(forKey: "scrollPrediction")
+
+    func scrolled(deltaY: CGFloat, precise: Bool, phase: UInt, momentumPhase: UInt, atAX point: CGPoint) {
+        ScrollTrace.log(["S", ScrollTrace.now, deltaY, precise ? 1 : 0, phase, momentumPhase,
+                         Int(point.x), Int(point.y)])
+        guard predictionEnabled else { return }
         // Mouse wheels scroll by lines with an animation of Slack's own, which
         // can't be predicted from the event; those fall back to positions.
         guard precise, deltaY != 0, !snapshot.cards.isEmpty, !isPaused,

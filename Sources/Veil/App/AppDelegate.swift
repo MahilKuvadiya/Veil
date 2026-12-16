@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let cocoa = NSEvent.mouseLocation
                 let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
                 self?.overlay.scrolled(deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+                                       phase: event.phase.rawValue, momentumPhase: event.momentumPhase.rawValue,
                                        atAX: CGPoint(x: cocoa.x, y: primaryHeight - cocoa.y))
                 self?.monitor.kick()
             }
