@@ -24,16 +24,21 @@ final class OverlayController {
     private var lastOrderedWindowID: CGWindowID?
     private var lastReorder = Date.distantPast
 
-    // Scroll prediction. Slack reports new positions 40-90 ms after the page
-    // has scrolled, so cards would trail the text. Instead, each scroll event
-    // moves the cards by its delta at once (`pendingScroll`), and the offset is
-    // drained as Slack's positions catch up.
-    private var pendingScroll: CGFloat = 0
+    // Hide while scrolling. Chromium reports positions to accessibility
+    // clients 50-500 ms after the page has scrolled, so cards cannot follow
+    // the text. Instead they vanish on the first scroll event and come back
+    // once Slack's reported positions have caught up with the scroll.
+    private var scrollHiding = false
+    /// Card positions when the scroll began (only full-height ones: Chromium
+    /// squashes cut-off text to 1 pt, which says nothing about movement).
+    private var scrollStartY: [String: CGFloat] = [:]
+    /// Sum of trackpad deltas since the scroll began: how far the content
+    /// should have moved. nil for a mouse wheel, which Slack animates itself.
+    private var expectedMove: CGFloat? = 0
     private var lastScrollEvent = Date.distantPast
     private var lastAXMove = Date.distantPast
-    private var scrollPointerX: CGFloat = 0
-    private var lastCardY: [String: CGFloat] = [:]
-    private var settleScheduled = false
+    private var lastSeenY: [String: CGFloat] = [:]
+    private var showCheckScheduled = false
 
     /// Set while something suggests the user is leaving Slack (⌘ held, a click
     /// outside Slack). Keeps the panel at normal level.
@@ -88,14 +93,14 @@ final class OverlayController {
         let target = Geometry.cocoaRect(fromAX: windowFrame)
         if panel.frame != target { panel.setFrame(target, display: false) }
 
-        drainScrollPrediction(with: snapshot.cards)
+        noteAXPositions(snapshot.cards)
         relayout()
         if ScrollTrace.enabled {
-            let shown = predicted(snapshot.cards)
             for (i, card) in snapshot.cards.enumerated() {
-                ScrollTrace.log(["A", ScrollTrace.now, i, card.frame.minY, card.frame.height, shown[i].frame.minY])
+                ScrollTrace.log(["A", ScrollTrace.now, i, card.frame.minY, card.frame.height, scrollHiding ? 1 : 0])
             }
         }
+        if scrollHiding { evaluateScrollEnd() }
         order(windowID: windowID, force: false)
     }
 
@@ -103,85 +108,100 @@ final class OverlayController {
         guard let windowFrame = snapshot.windowFrame else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layoutCards(predicted(snapshot.cards), windowOrigin: windowFrame.origin)
+        layoutCards(snapshot.cards, windowOrigin: windowFrame.origin)
         CATransaction.commit()
     }
 
-    // MARK: - Scroll prediction
+    // MARK: - Hide while scrolling
 
     /// A scroll event anywhere on screen (global monitor), in AX coordinates.
-    /// `deltaY` is NSEvent.scrollingDeltaY: positive moves content down.
-    /// Off by default until it is tuned against real trackpad traces.
-    private let predictionEnabled = UserDefaults.standard.bool(forKey: "scrollPrediction")
-
     func scrolled(deltaY: CGFloat, precise: Bool, phase: UInt, momentumPhase: UInt, atAX point: CGPoint) {
         ScrollTrace.log(["S", ScrollTrace.now, deltaY, precise ? 1 : 0, phase, momentumPhase,
                          Int(point.x), Int(point.y)])
-        guard predictionEnabled else { return }
-        // Mouse wheels scroll by lines with an animation of Slack's own, which
-        // can't be predicted from the event; those fall back to positions.
-        guard precise, deltaY != 0, !snapshot.cards.isEmpty, !isPaused,
+        // Resting fingers on the trackpad sends zero deltas: not a scroll yet.
+        guard deltaY != 0, !isPaused,
               let window = snapshot.windowFrame, window.contains(point) else { return }
-        pendingScroll = max(-window.height, min(window.height, pendingScroll + deltaY))
-        lastScrollEvent = Date()
-        scrollPointerX = point.x
-        relayout()
-        scheduleSettleCheck()
-    }
 
-    /// Cards under the pointer's column get the predicted offset; a scroll in
-    /// the thread pane does not move cards in the channel pane, and vice versa.
-    private func predicted(_ models: [CardModel]) -> [CardModel] {
-        guard pendingScroll != 0 else { return models }
-        return models.map { model in
-            guard scrollPointerX >= model.frame.minX - 80, scrollPointerX <= model.frame.maxX + 40 else { return model }
-            var moved = model
-            moved.frame = model.frame.offsetBy(dx: 0, dy: pendingScroll)
-            return moved
+        if !scrollHiding {
+            // Scroll events go to the window under the pointer; only react
+            // when that is Slack.
+            guard topmostWindowOwner(at: point) == .slack else { return }
+            scrollHiding = true
+            expectedMove = 0
+            scrollStartY = Dictionary(snapshot.cards.filter { $0.frame.height >= 8 }.map { ($0.id, $0.frame.minY) },
+                                      uniquingKeysWith: { a, _ in a })
+            panel.alphaValue = 0
         }
-    }
-
-    /// Slack's positions moved by `d`: that much of the predicted offset is
-    /// now real, so take it off the prediction.
-    private func drainScrollPrediction(with models: [CardModel]) {
-        var deltas: [CGFloat] = []
-        for model in models {
-            if let old = lastCardY[model.id] {
-                let d = model.frame.minY - old
-                if abs(d) > 0.25 { deltas.append(d) }
-            }
-        }
-        lastCardY = Dictionary(models.map { ($0.id, $0.frame.minY) }, uniquingKeysWith: { a, _ in a })
-        guard !deltas.isEmpty else { return }
-        lastAXMove = Date()
-        let d = deltas.sorted()[deltas.count / 2]
-        guard pendingScroll != 0 else { return }
-        if (d > 0) == (pendingScroll > 0) {
-            let remaining = pendingScroll - d
-            pendingScroll = (remaining > 0) == (pendingScroll > 0) ? remaining : 0
+        // scrollingDeltaY already includes natural scrolling: positive moves
+        // the content down, 1:1 in points for a trackpad.
+        if precise, let expected = expectedMove {
+            expectedMove = expected + deltaY
         } else {
-            // Slack moved the other way (a jump, a new message): trust Slack.
-            pendingScroll = 0
+            expectedMove = nil
+        }
+        lastScrollEvent = Date()
+        scheduleShowCheck()
+    }
+
+    private func noteAXPositions(_ models: [CardModel]) {
+        let moved = models.contains { model in
+            lastSeenY[model.id].map { abs($0 - model.frame.minY) > 0.25 } ?? false
+        }
+        if moved { lastAXMove = Date() }
+        lastSeenY = Dictionary(models.map { ($0.id, $0.frame.minY) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// How far Slack's reported positions have moved since the scroll began,
+    /// from cards that were and still are fully visible.
+    private func reportedMove() -> CGFloat? {
+        let moves = snapshot.cards.compactMap { model -> CGFloat? in
+            guard model.frame.height >= 8, let start = scrollStartY[model.id] else { return nil }
+            return model.frame.minY - start
+        }
+        guard !moves.isEmpty else { return nil }
+        return moves.sorted()[moves.count / 2]
+    }
+
+    /// Show the cards again once the scroll is over and Slack's positions are
+    /// where the text is:
+    /// - caught up: the reported move equals the sum of trackpad deltas, then
+    ///   a short quiet period in case another update is in flight;
+    /// - otherwise (end of the list, mouse wheel, message scrolled out of
+    ///   view): positions quiet for a while after the last scroll event;
+    /// - never hidden for more than 1.5 s after the last scroll event.
+    private func evaluateScrollEnd() {
+        guard scrollHiding else { return }
+        let now = Date()
+        let sinceEvent = now.timeIntervalSince(lastScrollEvent)
+        let sinceAXMove = now.timeIntervalSince(lastAXMove)
+        guard sinceEvent >= 0.08 else { scheduleShowCheck(); return }
+
+        var done = false
+        if let expected = expectedMove, let moved = reportedMove(), abs(moved - expected) <= 2, sinceAXMove >= 0.04 {
+            done = true
+        } else if sinceEvent >= 0.6, sinceAXMove >= 0.15 {
+            done = true
+        } else if sinceEvent >= 1.5 {
+            done = true
+        }
+        guard done else { scheduleShowCheck(); return }
+        scrollHiding = false
+        scrollStartY = [:]
+        let panel = self.panel
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.08
+            panel.animator().alphaValue = 1
         }
     }
 
-    /// Once scrolling has stopped and Slack's positions have settled, drop any
-    /// leftover prediction (e.g. a scroll past the end of the list).
-    private func scheduleSettleCheck() {
-        guard !settleScheduled else { return }
-        settleScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+    private func scheduleShowCheck() {
+        guard !showCheckScheduled else { return }
+        showCheckScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.settleScheduled = false
-                guard self.pendingScroll != 0 else { return }
-                let now = Date()
-                if now.timeIntervalSince(self.lastScrollEvent) > 0.25, now.timeIntervalSince(self.lastAXMove) > 0.1 {
-                    self.pendingScroll = 0
-                    self.relayout()
-                } else {
-                    self.scheduleSettleCheck()
-                }
+                self.showCheckScheduled = false
+                self.evaluateScrollEnd()
             }
         }
     }
@@ -300,6 +320,9 @@ final class OverlayController {
     }
 
     func hide() {
+        // Scroll hiding (alphaValue 0) is left as it is: if every card was
+        // scrolled out of view, cards coming back mid-scroll stay hidden until
+        // the scroll settles.
         if panel.isVisible { panel.orderOut(nil) }
         lastOrderedFloating = nil
         lastOrderedWindowID = nil
