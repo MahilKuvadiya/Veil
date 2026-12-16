@@ -195,6 +195,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+        // macOS may refuse to activate a menu bar app while another app is in
+        // front, which would leave this window behind Slack.
+        settingsWindow?.orderFrontRegardless()
+    }
+
+    /// Opening Veil again (Finder, Spotlight, `open`) shows the settings window,
+    /// in case the menu bar icon is hidden by the notch or a menu bar manager.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings(model.settingsTab)
+        return false
     }
 
     private func saveDiagnostics() {
