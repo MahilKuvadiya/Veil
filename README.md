@@ -24,10 +24,10 @@ Veil has **no windows and no menu bar icon**. You set it up with one install com
 
 ## Install
 
-You need macOS 14 or later and the Slack desktop app. Paste this into Terminal:
+You need macOS 14 or later (Apple Silicon or Intel) and the Slack desktop app. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash
+curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
 ```
 
 The installer:
@@ -50,17 +50,23 @@ When it finishes, `veil doctor` checks that everything works.
 veil create finance-core --workspace Acme
 ```
 
-This prints an **invite code** (`veil1.…`). Give it to each person who should read the channel.
+It prints two ready-to-send lines. Send **one** of them to each person who should read the channel.
 
-> ⚠️ **The invite code is the key.** Anyone who has it can read the channel. Share it **in person, through a password manager or through an end-to-end encrypted messenger**, never in Slack, email or a ticket.
-
-**Join a channel** (everyone else):
+**Teammates new to Veil:** this one command installs Veil and joins the channel.
 
 ```bash
-veil join
+curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
 ```
 
-Paste the invite code when asked. Typing is hidden and nothing goes into your shell history.
+**Teammates who already have Veil:**
+
+```bash
+veil join veil1.XXXX
+```
+
+Need the lines again later, e.g. for a new teammate? Run `veil invite finance-core`.
+
+> ⚠️ **The `veil1.…` code is the key.** Anyone who has it can read the channel. Share it **in person, through a password manager or through an end-to-end encrypted messenger**, never in Slack, email or a ticket. Commands you run are saved in your shell history. To keep the code out of it, run plain `veil join` and paste the code at the hidden prompt instead.
 
 The channel and workspace names must match what Slack shows in its window title, e.g. `finance-core (Channel) - Acme - Slack`. Leave out `--workspace` to match the channel in any workspace.
 
@@ -110,9 +116,9 @@ Changes apply immediately; there's no need to restart.
 
 | Command | What it does |
 |---|---|
-| `veil join` | Add a channel from an invite code (asked for, hidden) |
+| `veil join [<code>]` | Add a channel from an invite code (asked for, hidden, if you leave it out) |
 | `veil create <channel> [--workspace <name>]` | Make a key for a channel and print its invite code |
-| `veil invite <channel>` | Print a channel's invite code again |
+| `veil invite <channel>` | Print the lines to send a teammate again |
 | `veil list` | List protected channels |
 | `veil remove <channel>` | Remove a channel and delete its key from this Mac |
 | `veil config` / `config set` / `config reset` | Show or change settings |

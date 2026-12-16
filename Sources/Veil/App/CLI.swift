@@ -10,7 +10,10 @@ import VeilCore
 /// Read-only commands (list, status, config, doctor) never read channel keys,
 /// so they never cause a Keychain prompt.
 enum CLI {
-    static let installURL = "https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh"
+    /// Public distribution bucket: install.sh, VERSION, latest/ and v<X.Y.Z>/.
+    static let distBase = ProcessInfo.processInfo.environment["VEIL_DIST_BASE"]
+        ?? "https://storage.googleapis.com/veil-dist"
+    static var installURL: String { distBase + "/install.sh" }
 
     private static let commands: Set<String> = [
         "join", "create", "invite", "list", "remove",
@@ -78,7 +81,10 @@ enum CLI {
         case "diagnose": return try diagnose(rest)
         case "update": return update()
         case "uninstall": return try uninstall(rest)
-        case "version", "--version": print(version); return 0
+        case "version", "--version":
+            print(version)
+            if let latest = latestVersion(), latest != version { print("Version \(latest) is available: veil update") }
+            return 0
         default: print(help); return 0
         }
     }
@@ -108,27 +114,43 @@ enum CLI {
         let config = try store.add(workspace: options["--workspace"] ?? "", channel: positional[0], key: key)
         let invite = Invite(key: key, workspace: config.workspace, channel: config.channel)
         print("✓ Created a key for \(config.displayName).")
-        print("")
-        print("Invite code. Anyone with it can read the channel, so share it privately")
-        print("(in person, a password manager, an end-to-end encrypted messenger), never in Slack:")
-        print("")
-        print("  \(invite.code)")
-        print("")
-        print("Teammates run  veil join  and paste it.")
+        printShareInstructions(invite.code)
         hintIfNotRunning()
         return 0
     }
 
     @MainActor
     private static func invite(_ args: [String]) throws -> Int32 {
-        guard args.count == 1 else { throw UsageError(message: "Usage: veil invite <channel>") }
+        let (positional, _) = try parse(args, valueOptions: [], flags: ["--raw"])
+        guard positional.count == 1 else { throw UsageError(message: "Usage: veil invite <channel> [--raw]") }
         let store = ChannelStore(keyring: Keyring(), loadKeys: false)
-        let config = try find(args[0], in: store)
+        let config = try find(positional[0], in: store)
         guard let code = store.inviteCode(for: config) else {
             throw UsageError(message: "The key for \(config.displayName) is missing from this Mac's Keychain. Join again with an invite code.")
         }
-        print(code)
+        if args.contains("--raw") {
+            print(code)
+        } else {
+            print("Invite for \(config.displayName):")
+            printShareInstructions(code)
+        }
         return 0
+    }
+
+    /// The two ready-to-paste lines a teammate needs.
+    private static func printShareInstructions(_ code: String) {
+        print("""
+
+        Send ONE of these lines to each teammate who should read the channel.
+        It contains the key: share it privately (in person, a password manager,
+        an end-to-end encrypted messenger), never in Slack, email or a ticket.
+
+          New to Veil (installs and joins):
+            curl -fsSL \(installURL) | bash -s -- --join \(code)
+
+          Already has Veil:
+            veil join \(code)
+        """)
     }
 
     @MainActor
@@ -456,6 +478,10 @@ enum CLI {
     // MARK: - Lifecycle
 
     private static func update() -> Int32 {
+        if let latest = latestVersion(), latest == version {
+            print("Veil \(version) is the latest version.")
+            return 0
+        }
         print("Updating Veil…")
         // Replace this process with the installer, so nothing named Veil is
         // left running while the installer quits and replaces the app.
@@ -503,6 +529,14 @@ enum CLI {
 
     // MARK: - Helpers
 
+    /// The published version (the bucket's VERSION file), or nil offline.
+    private static func latestVersion() -> String? {
+        guard let url = URL(string: distBase + "/VERSION"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     private static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     }
@@ -511,10 +545,10 @@ enum CLI {
     veil: encrypted Slack channels for macOS
 
     Channels
-      veil join                       add a channel from an invite code (asked for, hidden)
+      veil join [<code>]              add a channel from an invite code (asked for, hidden, if omitted)
       veil create <channel> [--workspace <name>]
                                       make a key for a channel and print its invite code
-      veil invite <channel>           print a channel's invite code, to share privately
+      veil invite <channel> [--raw]   print the lines to send a teammate (or just the code)
       veil list                       list protected channels
       veil remove <channel>           remove a channel and delete its key from this Mac
 
@@ -534,10 +568,10 @@ enum CLI {
       veil uninstall [--delete-keys]  remove Veil
 
     Default shortcuts: ⌥⌘E write a secure message · ⌥⌘O hold to see the original
-    text · ⌥⌘P pause. Full guide: https://github.com/MahilKuvadiya/Veil
+    text · ⌥⌘P pause.
     """
 
-    private static func parse(_ args: [String], valueOptions: Set<String>) throws -> ([String], [String: String]) {
+    private static func parse(_ args: [String], valueOptions: Set<String>, flags: Set<String> = []) throws -> ([String], [String: String]) {
         var positional: [String] = []
         var options: [String: String] = [:]
         var iterator = args.makeIterator()
@@ -545,6 +579,8 @@ enum CLI {
             if valueOptions.contains(arg) {
                 guard let value = iterator.next() else { throw UsageError(message: "\(arg) needs a value") }
                 options[arg] = value
+            } else if flags.contains(arg) {
+                options[arg] = "1"
             } else if arg.hasPrefix("--") {
                 throw UsageError(message: "Unknown option \(arg)")
             } else {

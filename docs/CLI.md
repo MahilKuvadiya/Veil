@@ -11,9 +11,9 @@ The installer puts the `veil` command on your PATH. It's a small script that run
 
 Adds a protected channel from an invite code.
 
-- With no argument, it asks for the code. Typing is hidden.
-- With `-`, it reads the code from standard input.
-- Passing the code as an argument works too, but it then stays in your shell history. Prefer the prompt.
+- `veil join veil1.XXXX`: the one-line form that `veil create` prints. The code is then saved in your shell history.
+- `veil join` on its own asks for the code at a hidden prompt, which keeps it out of the history.
+- `veil join -` reads the code from standard input.
 
 ```bash
 veil join
@@ -28,7 +28,17 @@ The invite code includes the channel and workspace names, so there's nothing els
 
 ### `veil create <channel> [--workspace <name>]`
 
-Makes a new random 256-bit key for a channel and prints its invite code.
+Makes a new random 256-bit key for a channel and prints what to send teammates:
+
+```text
+New to Veil (installs and joins):
+  curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
+
+Already has Veil:
+  veil join veil1.XXXX
+```
+
+Notes:
 
 - The names must match Slack's window title, e.g. `finance-core (Channel) - Acme - Slack` means channel `finance-core`, workspace `Acme`.
 - Without `--workspace`, the channel matches in any workspace.
@@ -38,9 +48,9 @@ Makes a new random 256-bit key for a channel and prints its invite code.
 veil create finance-core --workspace Acme
 ```
 
-### `veil invite <channel>`
+### `veil invite <channel> [--raw]`
 
-Prints the channel's invite code again, for example for a new teammate. **Share it privately, never in Slack.**
+Prints the two lines to send a teammate again: the install-and-join command and the `veil join` command. With `--raw`, it prints only the code. **Share it privately, never in Slack.**
 
 ### `veil list`
 
@@ -145,12 +155,17 @@ Asks the running app to save the structure of Slack's window, for fixing Veil af
 
 ```bash
 # install or reinstall
-curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash
+curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
 ```
 
 ```bash
-# installer options
-curl -fsSL …/install.sh | bash -s -- --skip-join --no-autostart
+# install and join a channel in one go
+curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.XXXX
+```
+
+```bash
+# other installer options: --skip-join, --no-autostart; pin a version with VEIL_VERSION=v0.2.0
+curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --skip-join --no-autostart
 ```
 
 ```bash
@@ -169,7 +184,7 @@ veil uninstall --delete-keys
 ```
 
 The installer:
-- refuses any `Veil.app` that isn't signed by the Veil release certificate;
+- checks the download's SHA-256 against `SHA256SUMS`, and refuses any `Veil.app` that isn't signed by the Veil release certificate;
 - installs to `/Applications`, or `~/Applications` if `/Applications` isn't writable;
 - puts `veil` in `/usr/local/bin` or `/opt/homebrew/bin` if writable, otherwise in `~/.local/bin` (added to your PATH in `~/.zprofile`).
 

@@ -1,24 +1,34 @@
 #!/usr/bin/env bash
-# Veil installer: installs or updates Veil and the `veil` command.
+# Veil installer, served publicly from the distribution bucket:
 #
-#   curl -fsSL https://raw.githubusercontent.com/MahilKuvadiya/Veil/main/install.sh | bash
+#   curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash
 #
-# Options (pass after `bash -s --`, e.g. `... | bash -s -- --skip-join`):
+# Install and join a channel in one go (the line `veil create` prints):
+#
+#   curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash -s -- --join veil1.…
+#
+# Downloads Veil.zip, checks its SHA-256 and its signing certificate, installs
+# Veil.app and the `veil` command. Contains no secrets.
+#
+# Options (after `bash -s --`):
+#   --join <code>    join a channel with this invite code (no prompt)
 #   --update         update in place: keep settings, don't ask for an invite code
 #   --skip-join      don't ask for an invite code
 #   --no-autostart   don't start Veil at login
 #   --zip <path>     install from a local Veil.zip instead of downloading
+# Environment: VEIL_DIST_BASE (bucket URL), VEIL_VERSION (latest or vX.Y.Z).
 set -euo pipefail
 
-REPO="MahilKuvadiya/Veil"
-ZIP_URL="${VEIL_ZIP_URL:-https://github.com/$REPO/releases/latest/download/Veil.zip}"
+DIST_BASE="${VEIL_DIST_BASE:-https://storage.googleapis.com/veil-dist}"
+VERSION_SEL="${VEIL_VERSION:-latest}"
 # Releases are signed with this certificate. A Veil.app signed by anything
 # else is refused, so a tampered download can't be installed.
 CERT_SHA1="c1f31d05a56be030e8e11c8ebed44d7afaa521ad"
 
-UPDATE=0 SKIP_JOIN=0 AUTOSTART=1 LOCAL_ZIP=""
+UPDATE=0 SKIP_JOIN=0 AUTOSTART=1 LOCAL_ZIP="" JOIN_CODE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --join) JOIN_CODE="${2:?--join needs an invite code}"; shift ;;
     --update) UPDATE=1 ;;
     --skip-join) SKIP_JOIN=1 ;;
     --no-autostart) AUTOSTART=0 ;;
@@ -50,8 +60,15 @@ if [[ -n "$LOCAL_ZIP" ]]; then
   cp "$LOCAL_ZIP" "$WORK/Veil.zip"
   ok "Using $LOCAL_ZIP"
 else
-  curl -fsSL --retry 3 -o "$WORK/Veil.zip" "$ZIP_URL" || fail "Couldn't download $ZIP_URL"
-  ok "Downloaded"
+  curl -fsSL --retry 3 -o "$WORK/Veil.zip" "$DIST_BASE/$VERSION_SEL/Veil.zip" \
+    || fail "Couldn't download $DIST_BASE/$VERSION_SEL/Veil.zip"
+  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$DIST_BASE/$VERSION_SEL/SHA256SUMS" \
+    || fail "Couldn't download the checksum file"
+  # Check the checksum before doing anything with the file.
+  expected="$(awk '$2 == "Veil.zip" || $2 == "*Veil.zip" {print $1}' "$WORK/SHA256SUMS" | head -n1)"
+  actual="$(shasum -a 256 "$WORK/Veil.zip" | awk '{print $1}')"
+  [[ -n "$expected" && "$actual" == "$expected" ]] || fail "Checksum mismatch. Not installing."
+  ok "Downloaded ($VERSION_SEL), checksum verified"
 fi
 ditto -x -k "$WORK/Veil.zip" "$WORK/unzipped"
 NEW_APP="$WORK/unzipped/Veil.app"
@@ -154,7 +171,11 @@ else
 fi
 
 # ---------------------------------------------------------------- join a channel
-if [[ "$UPDATE" == 0 && "$SKIP_JOIN" == 0 ]] && have_tty; then
+if [[ -n "$JOIN_CODE" ]]; then
+  step "Joining the channel"
+  printf '%s' "$JOIN_CODE" | "$VEIL" join - | sed 's/^/  /' || echo "  Try again later with: veil join"
+  unset JOIN_CODE
+elif [[ "$UPDATE" == 0 && "$SKIP_JOIN" == 0 ]] && have_tty; then
   step "Join a protected channel"
   echo "  Paste the invite code a teammate gave you (it starts with veil1.)."
   printf '  Invite code (hidden, Return to skip): '

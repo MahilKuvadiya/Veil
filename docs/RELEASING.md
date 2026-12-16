@@ -1,6 +1,31 @@
 # Releasing Veil
 
-The installer downloads `Veil.zip` from the latest GitHub release of `MahilKuvadiya/Veil`. It refuses any `Veil.app` that isn't signed by the **Veil Dev** certificate.
+Veil is distributed like claudex, from a public Google Cloud Storage bucket (default `veil-dist`):
+
+| Object | Purpose |
+|---|---|
+| `install.sh` | The installer: `curl -fsSL https://storage.googleapis.com/veil-dist/install.sh \| bash` |
+| `VERSION` | The latest version number. `veil update` and `veil version` read it. |
+| `latest/Veil.zip`, `latest/SHA256SUMS` | What the installer downloads |
+| `v<X.Y.Z>/Veil.zip`, `v<X.Y.Z>/SHA256SUMS` | Every version, kept so you can roll back |
+
+The installer checks the zip against `SHA256SUMS`, and refuses any `Veil.app` that isn't signed by the **Veil Dev** certificate.
+
+## One-time: the bucket
+
+With `gcloud` signed in to an account that can create buckets in your project:
+
+```bash
+gcloud storage buckets create gs://veil-dist --location=asia-south1 --uniform-bucket-level-access
+```
+
+```bash
+gcloud storage buckets add-iam-policy-binding gs://veil-dist --member=allUsers --role=roles/storage.objectViewer
+```
+
+The bucket only ever holds the signed app and the installer. Keys and invite codes never go there.
+
+To use another bucket name, set `VEIL_BUCKET` for `release.sh`. Also change `DIST_BASE` in `install.sh` and `distBase` in `Sources/Veil/App/CLI.swift`.
 
 ## The signing certificate
 
@@ -30,31 +55,44 @@ With a paid Apple Developer account:
 
 ## Making a release
 
-1. Bump nothing by hand: the version comes from the release command.
-2. Build and check:
+1. Build and check (runs the tests, builds the universal signed app into `dist/`):
 
 ```bash
 scripts/release.sh 0.3.0
 ```
 
-This runs the tests, then builds a universal (Apple Silicon + Intel) app signed with Veil Dev into `build/Veil.zip`.
-
-3. Try it locally:
+2. Try it locally, exactly as users will:
 
 ```bash
-bash install.sh --zip build/Veil.zip --update
+bash install.sh --zip dist/Veil.zip --update && veil doctor
 ```
 
-```bash
-veil doctor
-```
-
-4. Push `main` (the installer is served from `main`), then publish:
+3. Publish. This uploads `v0.3.0/`, then `latest/`, `install.sh` and `VERSION` (cached for 60 s). It refuses a version that isn't newer than the published one.
 
 ```bash
 scripts/release.sh 0.3.0 --publish
 ```
 
-Publishing uses the gh account `MahilKuvadiya` explicitly (`gh auth token --user MahilKuvadiya`) and doesn't switch the active gh account.
+4. Check:
 
-Users get the release with `veil update`, or by running the install command again.
+```bash
+curl -s https://storage.googleapis.com/veil-dist/VERSION
+```
+
+Users get it with `veil update`, or by running the install command again.
+
+## Rolling back
+
+Point `latest/` and `VERSION` back at an earlier version:
+
+```bash
+PREV=0.2.0
+```
+
+```bash
+gcloud storage cp "gs://veil-dist/v$PREV/*" gs://veil-dist/latest/ --cache-control="public, max-age=60"
+```
+
+```bash
+printf '%s' "$PREV" | gcloud storage cp - gs://veil-dist/VERSION --cache-control="public, max-age=60"
+```

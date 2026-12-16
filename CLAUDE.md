@@ -6,7 +6,7 @@ Read first: `README.md` (user guide), `docs/CLI.md` (command reference), `docs/P
 
 ## Decisions (do not re-litigate without the user)
 - **No UI except the cards and the secure message box.** No settings window and no menu bar icon. Everything is set up through the `veil` command, which is the same binary run from inside Veil.app via a wrapper script.
-- **Install** with one command: `curl … install.sh | bash`. It downloads the GitHub release `Veil.zip`, pins the signing certificate's SHA-1, and installs the app and the `veil` wrapper. It also enables autostart (a LaunchAgent that runs `open -g`), waits for Accessibility, and asks for the invite code with hidden input.
+- **Distribution works like claudex:** a public GCS bucket `veil-dist`, holding `install.sh`, `VERSION`, `latest/` and `v<X.Y.Z>/`. Install with `curl -fsSL https://storage.googleapis.com/veil-dist/install.sh | bash`. Onboarding a teammate is one line: `… | bash -s -- --join veil1.…` (printed by `veil create` and `veil invite`), or `veil join veil1.…` if they already have Veil. The installer checks SHA256SUMS, pins the signing certificate's SHA-1, and installs the app and the `veil` wrapper. It also enables autostart (a LaunchAgent that runs `open -g`), waits for Accessibility, and asks for the invite code with hidden input.
 - **Shortcuts are configurable** (`veil config set …`):
   - compose: ⌥⌘E
   - peek / show original: ⌥⌘O, hold, or toggle via `peek-mode`
@@ -23,4 +23,4 @@ Read first: `README.md` (user guide), `docs/CLI.md` (command reference), `docs/P
 - Never log or persist plaintext. Diagnostics and traces carry numbers and structure only.
 - Don't type, click or switch apps on the user's Mac without asking first.
 - Don't trigger Keychain prompts during development; test Keychain paths at the end, with the user.
-- Git pushes and releases use the gh account `MahilKuvadiya` explicitly (`gh auth token --user MahilKuvadiya`). Never switch the active gh account. The GitHub repo is `MahilKuvadiya/Veil` and is **public**; ask before pushing or publishing.
+- Git pushes use the gh account `MahilKuvadiya` explicitly (`gh auth token --user MahilKuvadiya`). Never switch the active gh account. The GitHub repo `MahilKuvadiya/Veil` is **public**; ask before pushing. Releases go to the GCS bucket with `scripts/release.sh <ver> --publish`; ask before publishing.
